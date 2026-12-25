@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.danielxxomg.bak",
+  "name": "bak",
+  "version": "0.1.0",
+  "author": "danielxxomg",
+  "license": "MIT",
+  "description": "Local AI agent config snapshot status, two-phase undo, diff preview, and credential opt-in badge powered by bak --json.",
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "keepLoaded": false,
+  "barWidget": {
+    "displayName": "bak",
+    "description": "Monitor bak snapshot health, drift count, scheduler heartbeat, and credential opt-in state.",
+    "category": "Developer Tools",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "pollIntervalSeconds": 60,
+      "recentLimit": 10
+    },
+    "schema": [
+      {
+        "key": "pollIntervalSeconds",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "defaultValue": 60
+      },
+      {
+        "key": "recentLimit",
+        "type": "integer",
+        "label": "Recent snapshots shown",
+        "defaultValue": 10
+      }
+    ]
+  }
+}

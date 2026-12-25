@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "status",
+  "data": {
+    "state": "drifted",
+    "tracked_agents": [
+      "claude",
+      "codex",
+      "opencode",
+      "gemini"
+    ],
+    "drifted_count": 2,
+    "last_snapshot": {
+      "id": "snap_20261224T120000Z_deadbeef",
+      "created_at": "2026-12-24T12:00:00Z",
+      "reason": "scheduled",
+      "file_count": 280,
+      "dedup_bytes": 1610000,
+      "contains_credentials": false
+    },
+    "scheduler": {
+      "installed": true,
+      "backend": "systemd-user",
+      "interval_seconds": 900,
+      "last_run_at": "2026-12-24T12:00:00Z",
+      "stale": true
+    },
+    "security": {
+      "include_credentials": false,
+      "include_credentials_enabled_at": null,
+      "store_mode": "0700"
+    }
+  },
+  "warnings": [
+    "scheduler heartbeat is stale"
+  ],
+  "error": null
+}

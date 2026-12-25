@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+echo "[1/4] Checking forbidden files and symlinks..."
+FORBIDDEN=(AGENTS.md CLAUDE.md HANDOFF.md .claude .codex .agents .opencode)
+for name in "${FORBIDDEN[@]}"; do
+  if [[ -e "$ROOT/$name" || -L "$ROOT/$name" ]]; then
+    echo "FAIL: forbidden artifact present: $name" >&2
+    exit 1
+  fi
+done
+if find "$ROOT" -path "$ROOT/.git" -prune -o -type l -print | grep -q .; then
+  echo "FAIL: symlink found in plugin tree" >&2
+  exit 1
+fi
+echo "PASS: no forbidden artifacts or symlinks"
+
+echo "[2/4] Validating manifest.json required fields..."
+python3 - "$ROOT" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+required = ("schemaVersion", "id", "name", "version", "author", "description", "kinds", "entryPoints")
+missing = [k for k in required if k not in manifest or manifest[k] in ("", None, [], {})]
+assert not missing, f"missing required manifest fields: {missing}"
+assert manifest["schemaVersion"] == 1
+assert manifest["id"] == "io.github.danielxxomg.bak"
+assert manifest["kinds"] == ["service", "bar-widget"]
+assert manifest["barWidget"]["defaultSection"] == "right"
+for key, rel in manifest["entryPoints"].items():
+    target = root / rel
+    assert target.is_file() and not target.is_symlink(), f"invalid entryPoint {key}: {rel}"
+readme = (root / "README.md").read_text(encoding="utf-8")
+assert "No sudo or pkexec is required." in readme, "missing required exclusion phrase in README.md"
+assert "omarchy plugin add" in readme and "omarchy plugin remove" in readme
+assert (root / "LICENSE").is_file()
+assert (root / "preview.gif").is_file()
+print("PASS: manifest, README, LICENSE, preview.gif checks")
+PY
+
+echo "[3/4] Running BakModel.js + fictional bak-stub contract tests..."
+node "$ROOT/tests/test_model.mjs"
+
+echo "[4/4] Running static QML hygiene checks..."
+python3 - "$ROOT" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+for qml in sorted(root.glob("*.qml")):
+    text = qml.read_text(encoding="utf-8")
+    assert "ShellRoot" not in text, f"{qml.name}: must not declare ShellRoot"
+    assert not re.search(r'\bColor\.', re.sub(r'Commons\.Color\.', '', text)), f"{qml.name}: unqualified Color.* found"
+    assert not re.search(r'["\'](?:ba)?sh["\']\s*,\s*["\']-c["\']', text), f"{qml.name}: shell -c forbidden"
+    assert not re.search(r'\b(?:eval|Function|XMLHttpRequest|WebSocket|createQmlObject)\b', text), f"{qml.name}: forbidden dynamic/network API"
+service_text = (root / "Service.qml").read_text(encoding="utf-8")
+ipc_block = service_text.split("ShellIpc", 1)[1].split("Process", 1)[0]
+assert "setIncludeCredentials" not in ipc_block, "setIncludeCredentials must not be exposed via IPC"
+for path in root.rglob("*"):
+    if ".git" in path.parts or not path.is_file() or path.suffix.lower() not in {".md", ".qml", ".js", ".json", ".py", ".sh", ""}:
+        continue
+    if path.name == "run":
+        continue
+    txt = path.read_text(encoding="utf-8", errors="ignore")
+    assert "bak_export" not in txt and "bak_import" not in txt, f"{path.name}: forbidden MCP surface referenced"
+print("PASS: QML hygiene checks")
+PY
+
+echo "ALL CHECKS PASSED"

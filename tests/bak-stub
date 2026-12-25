@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Fictional `bak` CLI stub for self-contained plugin contract tests."""
+
+import json
+import sys
+from pathlib import Path
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def emit(name: str, exit_code: int = 0) -> int:
+    sys.stdout.write((FIXTURES / name).read_text(encoding="utf-8"))
+    return exit_code
+
+
+def main(argv: list[str]) -> int:
+    if not argv or "--json" not in argv:
+        sys.stderr.write("stub requires --json\n")
+        return 2
+    cmd = argv[0]
+    if cmd == "status":
+        return emit("status.json")
+    if cmd == "list":
+        return emit("list.json")
+    if cmd == "snap":
+        return emit("snap.json")
+    if cmd == "diff":
+        return emit("diff.json")
+    if cmd == "doctor":
+        return emit("doctor.json")
+    if cmd == "restore":
+        if "--dry-run" in argv:
+            return emit("restore-preview.json")
+        if "--confirm-token" in argv:
+            return emit("restore.json")
+        return emit("envelope.json", 3)
+    if cmd == "undo":
+        if "--dry-run" in argv:
+            data = json.loads((FIXTURES / "restore-preview.json").read_text(encoding="utf-8"))
+            data["command"] = "undo"
+            sys.stdout.write(json.dumps(data, indent=2) + "\n")
+            return 0
+        if "--confirm-token" in argv:
+            return emit("undo.json")
+        return emit("envelope.json", 3)
+    if cmd == "config" and len(argv) >= 4 and argv[1] == "set" and argv[2] == "include_credentials":
+        enabled = argv[3] == "true"
+        sys.stdout.write(json.dumps({
+            "schema_version": 1,
+            "ok": True,
+            "command": "config",
+            "data": {"key": "include_credentials", "value": enabled},
+            "warnings": [],
+            "error": None,
+        }) + "\n")
+        return 0
+    return emit("error.json", 2)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
