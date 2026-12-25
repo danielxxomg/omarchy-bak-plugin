@@ -27,7 +27,7 @@ This repository contains **no compiled binaries** and runs **no shell scripts or
 
 ```bash
 # Recommended on Arch / Omarchy (once published)
-omarchy pkg aur add bak-bin
+omarchy pkg aur add bak-cli-bin
 
 # Alternative from crates.io (once published)
 cargo install bak-cli
