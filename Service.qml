@@ -10,7 +10,7 @@ Item {
   property var manifest: null
 
   // Bounded read-only state exposed to BarWidget and popup views.
-  property string state: "loading"
+  property string repoState: "loading"
   property int driftedCount: 0
   property var trackedAgents: []
   property var lastSnapshot: null
@@ -76,26 +76,35 @@ Item {
     return true
   }
 
-  function _finishCommand(exitCode, stdoutText, stderrText, timedOut) {
+  function _finishCommand(exitCode, exitStatus, stdoutText, stderrText, timedOut) {
     watchdogTimer.stop()
     var cmd = root._activeCommand
     var gen = root._activeGeneration
+    var started = root._procStarted
     root._activeCommand = ""
     root.activeOperation = ""
     root.busy = false
+    root._procStarted = false
 
     if (root._destroyed || !root._alive || gen !== root._generation) return
 
     if (timedOut) {
       root.lastError = "bak " + cmd + " timed out"
-      if (cmd === "status") root.state = "error"
+      if (cmd === "status") root.repoState = "error"
       return
     }
 
-    if (exitCode === 127 || (!root._procStarted && exitCode !== 0 && !String(stdoutText || "").trim())) {
+    if (exitCode === 127 || (!started && exitCode !== 0 && !String(stdoutText || "").trim())) {
       root.bakMissing = true
-      root.state = "unavailable"
+      root.repoState = "unavailable"
       root.lastError = "bak binary not found on PATH"
+      return
+    }
+
+    if (exitStatus !== undefined && exitStatus !== 0) {
+      root.bakMissing = false
+      root.lastError = "bak " + cmd + " terminated abnormally"
+      if (cmd === "status") root.repoState = "error"
       return
     }
 
@@ -103,12 +112,12 @@ Item {
       var st = BakModel.parseStatus(stdoutText)
       if (!st.ok) {
         root.lastError = st.error.message
-        root.state = "error"
+        root.repoState = "error"
         return
       }
       root.bakMissing = false
       root.lastError = ""
-      root.state = st.data.state
+      root.repoState = st.data.state
       root.driftedCount = st.data.driftedCount
       root.trackedAgents = st.data.trackedAgents
       root.lastSnapshot = st.data.lastSnapshot
@@ -336,23 +345,33 @@ Item {
           watchdogTimer.stop()
           root._exitHandled = true
           var cmd = root._activeCommand
+          var started = root._procStarted
+          var timedOut = root._timedOut
           root._activeCommand = ""
           root.activeOperation = ""
           root.busy = false
-          if (root._timedOut) {
-            root._timedOut = false
+          root._pendingRefresh = false
+          root._stdoutText = ""
+          root._stderrText = ""
+          root._timedOut = false
+          root._procStarted = false
+          if (timedOut) {
             root.lastError = "bak " + cmd + " timed out"
-            if (cmd === "status") root.state = "error"
-          } else {
+            if (cmd === "status") root.repoState = "error"
+          } else if (!started) {
             root.bakMissing = true
-            root.state = "unavailable"
+            root.repoState = "unavailable"
             root.lastError = "bak binary not found on PATH"
+          } else {
+            root.bakMissing = false
+            root.lastError = "bak " + cmd + " exited unexpectedly"
+            if (cmd === "status") root.repoState = "error"
           }
         })
       }
     }
 
-    onExited: function(exitCode) {
+    onExited: function(exitCode, exitStatus) {
       root._exitHandled = true
       var pending = root._pendingRefresh
       root._pendingRefresh = false
@@ -362,7 +381,7 @@ Item {
       root._stdoutText = ""
       root._stderrText = ""
       root._timedOut = false
-      root._finishCommand(exitCode, out, err, timedOut)
+      root._finishCommand(exitCode, exitStatus, out, err, timedOut)
       if (pending && !root._destroyed && !root.bakMissing) {
         Qt.callLater(root.refresh)
       }

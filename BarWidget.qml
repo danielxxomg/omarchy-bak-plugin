@@ -15,9 +15,9 @@ BarWidget {
   readonly property bool includeCredentials: bakService ? bakService.includeCredentials === true : false
   readonly property bool schedulerStale: bakService ? bakService.schedulerStale === true : false
   readonly property bool bakMissing: bakService ? bakService.bakMissing === true : false
-  readonly property string bakState: bakService ? String(bakService.state || "loading") : "unavailable"
+  readonly property string bakState: bakService ? String(bakService.repoState || "loading") : "unavailable"
   readonly property int driftedCount: bakService ? Number(bakService.driftedCount || 0) : 0
-  readonly property bool isWarningState: includeCredentials || schedulerStale || bakMissing || bakState === "error"
+  readonly property bool isWarningState: includeCredentials || schedulerStale || bakMissing || bakState === "error" || bakState === "degraded"
   readonly property bool opened: popupLoader.item ? popupLoader.item.open === true : false
 
   readonly property string tooltipSummary: {
@@ -95,7 +95,7 @@ BarWidget {
           root.schedulerStale,
           false
         )
-        active: root.bakMissing || root.bakState === "error" || root.schedulerStale
+        active: root.bakMissing || root.bakState === "error" || root.bakState === "degraded" || root.schedulerStale
         activeColor: root.bakMissing || root.bakState === "error"
           ? Commons.Color.urgent
           : Commons.Color.warning

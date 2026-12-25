@@ -47,6 +47,20 @@ assert.equal(stStale.data.schedulerStale, true)
 assert.equal(BakModel.barLabel(false, stStale.data.state, stStale.data.driftedCount, true, true), "!")
 assert.equal(BakModel.barLabel(true, "unavailable", 0, false, false), "bak ?")
 
+// 2b. degraded state summary and bar labels (horizontal + vertical)
+const degradedRaw = JSON.parse(readFixture("status.json"))
+degradedRaw.data.state = "degraded"
+degradedRaw.data.drifted_count = 0
+const stDegraded = BakModel.parseStatus(JSON.stringify(degradedRaw))
+assert.equal(stDegraded.ok, true)
+assert.equal(stDegraded.data.state, "degraded")
+assert.equal(
+  BakModel.statusSummary({ bakMissing: false, repoState: stDegraded.data.state, driftedCount: 0 }),
+  "degraded"
+)
+assert.equal(BakModel.barLabel(false, stDegraded.data.state, 0, false, false), "bak !")
+assert.equal(BakModel.barLabel(false, stDegraded.data.state, 0, false, true), "!")
+
 // 3. list
 const list = BakModel.parseList(runStub(["list", "--limit", "10", "--json"]), 10)
 assert.equal(list.ok, true)
@@ -121,10 +135,11 @@ const wrongVer = BakModel.parseStatus(JSON.stringify({ schema_version: 2, ok: tr
 assert.equal(wrongVer.ok, false)
 assert.equal(wrongVer.error.code, "SCHEMA_MISMATCH")
 
-// 9. IPC payload exposes zero tokens/secrets/paths
+// 9. IPC payload exposes zero tokens/secrets/paths and preserves JSON key "state"
 const ipcJson = JSON.parse(
   BakModel.ipcStatusPayload({
-    state: "drifted",
+    repoState: "drifted",
+    state: "",
     driftedCount: 3,
     lastSnapshot: { id: "snap_20261225T041812Z_a1b2c3d4" },
     schedulerStale: false,
@@ -134,6 +149,7 @@ const ipcJson = JSON.parse(
     undoPreview: { confirmToken: "ctok_secret_must_never_leak" }
   })
 )
+assert.equal(ipcJson.state, "drifted")
 assert.deepEqual(Object.keys(ipcJson).sort(), [
   "bakMissing",
   "driftedCount",

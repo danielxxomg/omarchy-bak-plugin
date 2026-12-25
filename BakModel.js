@@ -392,28 +392,32 @@ function shortTimestamp(iso) {
 
 function statusSummary(status) {
   if (!status || status.bakMissing) return "bak missing"
-  if (status.state === "clean") return "clean"
-  if (status.state === "drifted") return status.driftedCount > 0 ? ("drifted (" + status.driftedCount + ")") : "drifted"
-  if (status.state === "uninitialized") return "uninitialized"
-  if (status.state === "error") return "error"
-  return clipText(status.state || "unknown", 24)
+  var repoState = status.repoState || ""
+  if (repoState === "clean") return "clean"
+  if (repoState === "drifted") return status.driftedCount > 0 ? ("drifted (" + status.driftedCount + ")") : "drifted"
+  if (repoState === "degraded") return "degraded"
+  if (repoState === "uninitialized") return "uninitialized"
+  if (repoState === "error") return "error"
+  return clipText(repoState || "unknown", 24)
 }
 
-function barLabel(bakMissing, state, driftedCount, schedulerStale, vertical) {
+function barLabel(bakMissing, repoState, driftedCount, schedulerStale, vertical) {
   if (vertical) {
     if (bakMissing) return "!"
     if (schedulerStale) return "!"
-    if (state === "drifted") return driftedCount > 0 ? String(driftedCount) : "*"
+    if (repoState === "degraded") return "!"
+    if (repoState === "drifted") return driftedCount > 0 ? String(driftedCount) : "*"
     return "bak"
   }
   if (bakMissing) return "bak ?"
-  if (state === "drifted" && driftedCount > 0) return "bak " + driftedCount
+  if (repoState === "degraded") return "bak !"
+  if (repoState === "drifted" && driftedCount > 0) return "bak " + driftedCount
   return "bak"
 }
 
 function ipcStatusPayload(serviceState) {
   return JSON.stringify({
-    state: clipText(serviceState.state || "unknown", 24),
+    state: clipText(serviceState.repoState || "unknown", 24),
     driftedCount: Math.max(0, Math.round(Number(serviceState.driftedCount) || 0)),
     lastSnapshotId: serviceState.lastSnapshot && serviceState.lastSnapshot.id
       ? clipText(serviceState.lastSnapshot.id, 96)

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -53,7 +54,7 @@ PopupCard {
     spacing: Style.spacing.md
 
     // Header
-    Row {
+    RowLayout {
       width: parent.width
       spacing: Style.spacing.sm
 
@@ -64,12 +65,12 @@ PopupCard {
         font.family: Style.font.family
         font.pixelSize: Style.font.title
         font.bold: true
-        anchors.verticalCenter: parent.verticalCenter
+        Layout.alignment: Qt.AlignVCenter
       }
 
       Rectangle {
         visible: root.includeCreds
-        anchors.verticalCenter: parent.verticalCenter
+        Layout.alignment: Qt.AlignVCenter
         radius: Math.max(2, Style.cornerRadius)
         color: Util.alpha(Commons.Color.warning, 0.2)
         border.color: Commons.Color.warning
@@ -90,17 +91,22 @@ PopupCard {
       }
 
       Item {
-        width: Math.max(0, parent.width - Style.space(180))
-        height: 1
+        Layout.fillWidth: true
+        Layout.minimumWidth: Style.space(4)
+        Layout.preferredHeight: 1
       }
 
       Text {
-        anchors.verticalCenter: parent.verticalCenter
+        Layout.alignment: Qt.AlignVCenter
+        Layout.maximumWidth: Math.max(Style.space(80), Math.round(bodyCol.width * 0.55))
+        elide: Text.ElideRight
         text: root.svcOk ? BakModel.statusSummary(root.service) : "no service"
         textFormat: Text.PlainText
-        color: root.bakMissing || (root.svcOk && root.service.state === "error")
+        color: root.bakMissing || (root.svcOk && root.service.repoState === "error")
           ? Commons.Color.urgent
-          : (root.schedulerStale || root.includeCreds ? Commons.Color.warning : Commons.Color.muted)
+          : (root.schedulerStale || root.includeCreds || (root.svcOk && root.service.repoState === "degraded")
+            ? Commons.Color.warning
+            : Commons.Color.muted)
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
       }
@@ -175,7 +181,7 @@ PopupCard {
       Text {
         visible: root.bakMissing
         width: parent.width
-        text: "bak CLI was not found on PATH. Install bak-bin (AUR) or bak-cli (crates.io) and click Refresh."
+        text: "bak CLI was not found on PATH. Install bak-cli-bin (AUR) or bak-cli (crates.io) and click Refresh."
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: Commons.Color.urgent
