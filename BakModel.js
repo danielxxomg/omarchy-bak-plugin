@@ -152,7 +152,7 @@ function parseStatus(rawText) {
   var security = isPlainObject(data.security) ? data.security : {}
   var lastSnap = normalizeSnapshot(data.last_snapshot)
   var rawState = String(data.state || "unknown")
-  var allowedStates = { clean: true, drifted: true, error: true, uninitialized: true, unavailable: true }
+  var allowedStates = { clean: true, drifted: true, degraded: true, error: true, uninitialized: true, unavailable: true }
   var state = allowedStates[rawState] ? rawState : "unknown"
   var driftedCount = Number.isFinite(Number(data.drifted_count))
     ? Math.max(0, Math.round(Number(data.drifted_count)))
