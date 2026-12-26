@@ -4,6 +4,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "../BakModel.js" as BakModel
+import "../components"
 
 Column {
   id: root
@@ -60,30 +61,12 @@ Column {
   width: parent ? parent.width : Style.space(412)
   spacing: Style.spacing.md
 
-  function shortId(id) {
-    const s = String(id || "")
-    if (s.length <= 16) return s
-    return s.slice(0, 8) + "…" + s.slice(-6)
-  }
-
   function activateCursor() {
     if (root.bakMissing) return
     if (root.cursorIndex >= 0 && root.cursorIndex < root.recentSnapshots.length) {
       const snap = root.recentSnapshots[root.cursorIndex]
       if (snap && snap.id) root.openDiff(String(snap.id), "", "")
     }
-  }
-
-  function snapshotAge(iso) {
-    const rel = BakModel.relativeAge(iso)
-    if (rel) return rel
-    return BakModel.shortTimestamp(iso)
-  }
-
-  function reasonColor(reason) {
-    if (reason === "pre-restore" || reason === "pre-export") return Commons.Color.warning
-    if (reason === "scheduled" || reason === "hook") return Commons.Color.accent
-    return Commons.Color.foreground
   }
 
   function submitLabelSnap() {
@@ -276,146 +259,16 @@ Column {
           strength: 0.08
         }
 
-        CursorSurface {
-          id: histRow
+        SnapshotRow {
           width: parent.width
-          hasCursor: root.cursorIndex === index || histHover.hovered
-          implicitHeight: histCol.implicitHeight + Style.spacing.md * 2
-
-          HoverHandler {
-            id: histHover
-          }
-
-          Column {
-            id: histCol
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: Style.spacing.md
-            anchors.rightMargin: Style.spacing.md
-            spacing: Style.spacing.xs
-
-            // Line 1: label or short ID, reason pill, security badges, age.
-            RowLayout {
-              width: parent.width
-              spacing: Style.spacing.sm
-
-              Text {
-                Layout.fillWidth: true
-                text: modelData.label ? String(modelData.label) : root.shortId(modelData.id)
-                textFormat: Text.PlainText
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.bodySmall
-                font.bold: Boolean(modelData.label)
-                elide: Text.ElideRight
-              }
-
-              Rectangle {
-                radius: Math.max(2, Style.cornerRadius)
-                color: Util.alpha(root.reasonColor(modelData.reason), 0.12)
-                implicitWidth: histReasonText.implicitWidth + Style.spacing.sm * 2
-                implicitHeight: histReasonText.implicitHeight + Style.spacing.xxs * 2
-
-                Text {
-                  id: histReasonText
-                  anchors.centerIn: parent
-                  text: String(modelData.reason || "manual")
-                  textFormat: Text.PlainText
-                  color: modelData.reason === "pre-restore" || modelData.reason === "pre-export"
-                    ? Commons.Color.warning
-                    : (modelData.reason === "scheduled" || modelData.reason === "hook"
-                      ? Commons.Color.accent
-                      : root.subtleText)
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                }
-              }
-
-              Rectangle {
-                visible: modelData.containsCredentials === true
-                radius: Math.max(2, Style.cornerRadius)
-                color: Util.alpha(Commons.Color.warning, 0.14)
-                implicitWidth: histCredsText.implicitWidth + Style.spacing.sm * 2
-                implicitHeight: histCredsText.implicitHeight + Style.spacing.xxs * 2
-
-                Text {
-                  id: histCredsText
-                  anchors.centerIn: parent
-                  text: "creds"
-                  textFormat: Text.PlainText
-                  color: Commons.Color.warning
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                }
-              }
-
-              Rectangle {
-                visible: modelData.containsRotatingAuth === true
-                radius: Math.max(2, Style.cornerRadius)
-                color: Util.alpha(Commons.Color.foreground, 0.08)
-                implicitWidth: histAuthText.implicitWidth + Style.spacing.sm * 2
-                implicitHeight: histAuthText.implicitHeight + Style.spacing.xxs * 2
-
-                Text {
-                  id: histAuthText
-                  anchors.centerIn: parent
-                  text: "auth"
-                  textFormat: Text.PlainText
-                  color: root.subtleText
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                }
-              }
-
-              Text {
-                text: root.snapshotAge(modelData.createdAt)
-                textFormat: Text.PlainText
-                color: root.subtleText
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-              }
-            }
-
-            // Line 2: compact ID, counts, size, agents.
-            Text {
-              width: parent.width
-              text: root.shortId(modelData.id)
-                + " · " + String(modelData.fileCount || 0) + " file" + (Number(modelData.fileCount) === 1 ? "" : "s")
-                + " · " + BakModel.formatBytes(modelData.dedupBytes)
-                + (Array.isArray(modelData.agents) && modelData.agents.length > 0 ? (" · " + modelData.agents.join(", ")) : "")
-              textFormat: Text.PlainText
-              color: root.subtleText
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
-              elide: Text.ElideRight
-            }
-
-            // Always-accessible inline actions (no hover required).
-            Row {
-              spacing: Style.spacing.sm
-
-              Button {
-                text: "Diff"
-                fontSize: Style.font.caption
-                horizontalPadding: Style.spacing.md
-                verticalPadding: Style.spacing.xxs
-                bordered: true
-                onClicked: root.openDiff(String(modelData.id || ""), "", "")
-              }
-
-              Button {
-                text: "Restore"
-                fontSize: Style.font.caption
-                horizontalPadding: Style.spacing.md
-                verticalPadding: Style.spacing.xxs
-                bordered: true
-                enabled: !root.isBusy
-                opacity: enabled ? 1.0 : 0.45
-                onClicked: root.requestRestore(String(modelData.id || ""), [])
-              }
-            }
-          }
+          snapshot: modelData
+          cursorActive: root.cursorIndex === index
+          showActions: true
+          actionsEnabled: !root.isBusy
+          alwaysShowShortId: true
+          clickOpensDiff: false
+          onDiffRequested: function(snapId) { root.openDiff(snapId, "", "") }
+          onRestoreRequested: function(snapId) { root.requestRestore(snapId, []) }
         }
       }
     }

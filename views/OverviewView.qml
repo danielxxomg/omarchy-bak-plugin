@@ -71,12 +71,6 @@ Column {
     return BakModel.shortTimestamp(iso)
   }
 
-  function shortId(id) {
-    const s = String(id || "")
-    if (s.length <= 16) return s
-    return s.slice(0, 8) + "…" + s.slice(-6)
-  }
-
   function activateCursor() {
     if (!root.showNormal) return
     if (root.cursorIndex === 0) {
@@ -96,12 +90,6 @@ Column {
       const snap = root.previewSnapshots[snapIdx]
       if (snap && snap.id) root.openDiff(String(snap.id), "", "")
     }
-  }
-
-  function reasonColor(reason) {
-    if (reason === "pre-restore" || reason === "pre-export") return Commons.Color.warning
-    if (reason === "scheduled" || reason === "hook") return Commons.Color.accent
-    return Commons.Color.foreground
   }
 
   function submitQuickSnap() {
@@ -551,123 +539,14 @@ Column {
       Repeater {
         model: root.previewSnapshots
 
-        CursorSurface {
-          id: snapRow
+        SnapshotRow {
           width: parent.width
-          hasCursor: root.cursorIndex === (3 + index) || rowMouse.containsMouse
-          implicitHeight: rowCol.implicitHeight + Style.spacing.md * 2
-
-          MouseArea {
-            id: rowMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.openDiff(String(modelData.id || ""), "", "")
-          }
-
-          Column {
-            id: rowCol
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: Style.spacing.md
-            anchors.rightMargin: Style.spacing.md
-            spacing: Style.spacing.xxs
-
-            RowLayout {
-              width: parent.width
-              spacing: Style.spacing.sm
-
-              Text {
-                Layout.fillWidth: true
-                text: modelData.label ? String(modelData.label) : root.shortId(modelData.id)
-                textFormat: Text.PlainText
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.bodySmall
-                font.bold: Boolean(modelData.label)
-                elide: Text.ElideRight
-              }
-
-              Rectangle {
-                radius: Math.max(2, Style.cornerRadius)
-                color: Util.alpha(root.reasonColor(modelData.reason), 0.12)
-                implicitWidth: reasonText.implicitWidth + Style.spacing.sm * 2
-                implicitHeight: reasonText.implicitHeight + Style.spacing.xxs * 2
-
-                Text {
-                  id: reasonText
-                  anchors.centerIn: parent
-                  text: String(modelData.reason || "manual")
-                  textFormat: Text.PlainText
-                  color: modelData.reason === "pre-restore" || modelData.reason === "pre-export"
-                    ? Commons.Color.warning
-                    : (modelData.reason === "scheduled" || modelData.reason === "hook"
-                      ? Commons.Color.accent
-                      : root.subtleText)
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                }
-              }
-
-              Rectangle {
-                visible: modelData.containsCredentials === true
-                radius: Math.max(2, Style.cornerRadius)
-                color: Util.alpha(Commons.Color.warning, 0.14)
-                implicitWidth: credsBadgeText.implicitWidth + Style.spacing.sm * 2
-                implicitHeight: credsBadgeText.implicitHeight + Style.spacing.xxs * 2
-
-                Text {
-                  id: credsBadgeText
-                  anchors.centerIn: parent
-                  text: "creds"
-                  textFormat: Text.PlainText
-                  color: Commons.Color.warning
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                }
-              }
-
-              Rectangle {
-                visible: modelData.containsRotatingAuth === true
-                radius: Math.max(2, Style.cornerRadius)
-                color: Util.alpha(Commons.Color.foreground, 0.08)
-                implicitWidth: authBadgeText.implicitWidth + Style.spacing.sm * 2
-                implicitHeight: authBadgeText.implicitHeight + Style.spacing.xxs * 2
-
-                Text {
-                  id: authBadgeText
-                  anchors.centerIn: parent
-                  text: "auth"
-                  textFormat: Text.PlainText
-                  color: root.subtleText
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                }
-              }
-
-              Text {
-                text: root.snapshotAge(modelData.createdAt)
-                textFormat: Text.PlainText
-                color: root.subtleText
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-              }
-            }
-
-            Text {
-              width: parent.width
-              text: (modelData.label ? (root.shortId(modelData.id) + " · ") : "")
-                + String(modelData.fileCount || 0) + " file" + (Number(modelData.fileCount) === 1 ? "" : "s")
-                + " · " + BakModel.formatBytes(modelData.dedupBytes)
-                + (Array.isArray(modelData.agents) && modelData.agents.length > 0 ? (" · " + modelData.agents.join(", ")) : "")
-              textFormat: Text.PlainText
-              color: root.subtleText
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
-              elide: Text.ElideRight
-            }
-          }
+          snapshot: modelData
+          cursorActive: root.cursorIndex === (3 + index)
+          showActions: false
+          alwaysShowShortId: false
+          clickOpensDiff: true
+          onDiffRequested: function(snapId) { root.openDiff(snapId, "", "") }
         }
       }
     }

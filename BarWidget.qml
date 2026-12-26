@@ -194,6 +194,65 @@ BarWidget {
     }
   }
 
+  component GlyphWithBadge : Item {
+    property real badgeTopMargin: Math.max(1, Math.round((root.barSize - Style.bar.iconCanvas) / 2) - Style.space(3))
+    property real badgeRightMargin: Style.space(1)
+    property bool showDot: false
+
+    OpticalGlyph {
+      anchors.centerIn: parent
+      width: Style.bar.iconCanvas
+      height: Style.bar.iconCanvas
+      text: root.barGlyph
+      fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+      fontSize: Style.bar.iconFont
+      paintedSize: Style.bar.iconSize
+      color: root.glyphColor
+    }
+
+    // Top-right numeric drift count badge with bar-background cutout
+    Rectangle {
+      visible: root.driftBadgeText !== ""
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.rightMargin: parent.badgeRightMargin
+      anchors.topMargin: parent.badgeTopMargin
+      radius: height / 2
+      color: root.badgeColor
+      border.color: root.cutoutColor
+      border.width: Math.max(1, Style.space(1))
+      implicitWidth: Math.max(Style.space(12), badgeText.implicitWidth + Style.space(7))
+      implicitHeight: Style.space(12)
+
+      Text {
+        id: badgeText
+        anchors.centerIn: parent
+        text: root.driftBadgeText
+        textFormat: Text.PlainText
+        renderType: root.crispRenderType
+        color: root.cutoutColor
+        font.family: root.bar ? root.bar.fontFamily : Style.font.family
+        font.pixelSize: Math.max(7, Style.space(8))
+        font.bold: true
+      }
+    }
+
+    // Bottom-right semantic alert dot (creds / stale / error / missing)
+    Rectangle {
+      visible: parent.showDot
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      anchors.rightMargin: Style.space(2)
+      anchors.bottomMargin: Math.max(1, Math.round((root.barSize - Style.bar.iconCanvas) / 2) - Style.space(2))
+      width: Style.space(7)
+      height: width
+      radius: width / 2
+      color: root.dotColor
+      border.color: root.cutoutColor
+      border.width: Math.max(1, Style.space(1))
+    }
+  }
+
   // Horizontal layout (compact glyph+badges or label mode)
   Item {
     id: hRoot
@@ -208,7 +267,7 @@ BarWidget {
       anchors.centerIn: parent
       spacing: Style.space(4)
 
-      Item {
+      GlyphWithBadge {
         id: hIconSlot
         width: Math.max(
           Style.bar.iconSlot,
@@ -217,59 +276,7 @@ BarWidget {
             : (root.driftBadgeText !== "" ? Style.bar.iconSlot + Style.space(4) : Style.bar.iconSlot)
         )
         height: root.barSize
-
-        OpticalGlyph {
-          anchors.centerIn: parent
-          width: Style.bar.iconCanvas
-          height: Style.bar.iconCanvas
-          text: root.barGlyph
-          fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
-          fontSize: Style.bar.iconFont
-          paintedSize: Style.bar.iconSize
-          color: root.glyphColor
-        }
-
-        // Top-right numeric drift count badge with bar-background cutout
-        Rectangle {
-          visible: root.driftBadgeText !== ""
-          anchors.right: parent.right
-          anchors.top: parent.top
-          anchors.rightMargin: Style.space(1)
-          anchors.topMargin: Math.max(1, Math.round((root.barSize - Style.bar.iconCanvas) / 2) - Style.space(3))
-          radius: height / 2
-          color: root.badgeColor
-          border.color: root.cutoutColor
-          border.width: Math.max(1, Style.space(1))
-          implicitWidth: Math.max(Style.space(12), hBadgeText.implicitWidth + Style.space(7))
-          implicitHeight: Style.space(12)
-
-          Text {
-            id: hBadgeText
-            anchors.centerIn: parent
-            text: root.driftBadgeText
-            textFormat: Text.PlainText
-            renderType: root.crispRenderType
-            color: root.cutoutColor
-            font.family: root.bar ? root.bar.fontFamily : Style.font.family
-            font.pixelSize: Math.max(7, Style.space(8))
-            font.bold: true
-          }
-        }
-
-        // Bottom-right semantic alert dot (creds / stale / error / missing)
-        Rectangle {
-          visible: root.showCornerDot
-          anchors.right: parent.right
-          anchors.bottom: parent.bottom
-          anchors.rightMargin: Style.space(2)
-          anchors.bottomMargin: Math.max(1, Math.round((root.barSize - Style.bar.iconCanvas) / 2) - Style.space(2))
-          width: Style.space(7)
-          height: width
-          radius: width / 2
-          color: root.dotColor
-          border.color: root.cutoutColor
-          border.width: Math.max(1, Style.space(1))
-        }
+        showDot: root.showCornerDot
       }
 
       Text {
@@ -304,53 +311,18 @@ BarWidget {
     anchors.centerIn: parent
     spacing: Style.space(2)
 
-    Item {
+    GlyphWithBadge {
       id: vIconSlot
       width: root.barSize
       height: Style.bar.iconSlot
+      badgeTopMargin: Style.space(2)
+      badgeRightMargin: Style.space(2)
       scale: vMouse.pressedButtons !== Qt.NoButton ? 0.90 : 1
       Behavior on scale {
         NumberAnimation {
           duration: Style.duration(160)
           easing.type: Easing.Bezier
           easing.bezierCurve: Style.easeOut
-        }
-      }
-
-      OpticalGlyph {
-        anchors.centerIn: parent
-        width: Style.bar.iconCanvas
-        height: Style.bar.iconCanvas
-        text: root.barGlyph
-        fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
-        fontSize: Style.bar.iconFont
-        paintedSize: Style.bar.iconSize
-        color: root.glyphColor
-      }
-
-      Rectangle {
-        visible: root.driftBadgeText !== ""
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.rightMargin: Style.space(2)
-        anchors.topMargin: Style.space(2)
-        radius: height / 2
-        color: root.badgeColor
-        border.color: root.cutoutColor
-        border.width: Math.max(1, Style.space(1))
-        implicitWidth: Math.max(Style.space(12), vBadgeText.implicitWidth + Style.space(7))
-        implicitHeight: Style.space(12)
-
-        Text {
-          id: vBadgeText
-          anchors.centerIn: parent
-          text: root.driftBadgeText
-          textFormat: Text.PlainText
-          renderType: root.crispRenderType
-          color: root.cutoutColor
-          font.family: root.bar ? root.bar.fontFamily : Style.font.family
-          font.pixelSize: Math.max(7, Style.space(8))
-          font.bold: true
         }
       }
 

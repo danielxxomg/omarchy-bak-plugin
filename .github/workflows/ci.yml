@@ -110,6 +110,6 @@ jobs:
             --min-tokens 50 \
             --reporters console \
             --formats-exts "javascript:js,qml" \
-            --threshold 4 \
+            --threshold 3 \
             --ignore "**/.git/**,**/node_modules/**,**/tests/**" \
             .

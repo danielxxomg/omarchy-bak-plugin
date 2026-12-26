@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../BakModel.js" as BakModel
+import "../components"
 
 Column {
   id: root
@@ -87,11 +87,6 @@ Column {
     return cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
   }
 
-  function formatTimestamp(ts) {
-    if (!ts) return ""
-    return BakModel.shortTimestamp(String(ts))
-  }
-
   // Top summary strip — semantic tone comes from doctor.healthy, never exit code.
   Rectangle {
     width: parent.width
@@ -173,27 +168,10 @@ Column {
   }
 
   // bakMissing unavailable note.
-  Rectangle {
+  UnavailableState {
     visible: root.bakMissing
     width: parent.width
-    radius: Style.cornerRadius
-    color: Util.alpha(Commons.Color.urgent, 0.10)
-    implicitHeight: missingText.implicitHeight + Style.spacing.md * 2
-
-    Text {
-      id: missingText
-      textFormat: Text.PlainText
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: Style.spacing.lg
-      anchors.rightMargin: Style.spacing.lg
-      wrapMode: Text.Wrap
-      color: Commons.Color.foreground
-      font.family: Style.font.family
-      font.pixelSize: Style.font.bodySmall
-      text: "Diagnostics unavailable: install bak-cli and make sure `bak` is on PATH."
-    }
+    message: "Diagnostics unavailable: install bak-cli and make sure `bak` is on PATH."
   }
 
   // Loading skeleton while doctor runs without prior results.
@@ -250,27 +228,12 @@ Column {
   }
 
   // Quiet scheduler note (bak 2.0.0 behavior).
-  Rectangle {
+  UnavailableState {
     visible: Boolean(root.service && root.service.schedulerQuietNote)
     width: parent.width
-    radius: Style.cornerRadius
-    color: Util.alpha(Commons.Color.muted, 0.14)
-    implicitHeight: quietText.implicitHeight + Style.spacing.md * 2
-
-    Text {
-      id: quietText
-      textFormat: Text.PlainText
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: Style.spacing.lg
-      anchors.rightMargin: Style.spacing.lg
-      wrapMode: Text.Wrap
-      color: Commons.Color.foreground
-      font.family: Style.font.family
-      font.pixelSize: Style.font.bodySmall
-      text: "Quiet system note: bak 2.0.0 only updates scheduler.last_run_at when a scheduled run creates a snapshot. A clean system with no changes can appear stale even while the timer runs normally."
-    }
+    toneColor: Commons.Color.muted
+    toneOpacity: 0.14
+    message: "Quiet system note: bak 2.0.0 only updates scheduler.last_run_at when a scheduled run creates a snapshot. A clean system with no changes can appear stale even while the timer runs normally."
   }
 
   // Legacy v1 store detected read-only.
@@ -683,55 +646,14 @@ Column {
     width: parent.width
     spacing: Style.spacing.md
 
-    Column {
+    CredsStatusBadge {
       Layout.fillWidth: true
-      spacing: Style.spacing.xxs
-
-      Row {
-        spacing: Style.spacing.sm
-
-        Text {
-          textFormat: Text.PlainText
-          color: Commons.Color.foreground
-          font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
-          text: "Include credentials"
-          anchors.verticalCenter: parent.verticalCenter
-        }
-
-        Rectangle {
-          radius: Style.cornerRadius
-          color: Util.alpha(root.credsEnabled ? Commons.Color.warning : Commons.Color.accent, 0.16)
-          implicitWidth: credsPill.implicitWidth + Style.spacing.md * 2
-          implicitHeight: credsPill.implicitHeight + Style.spacing.hairline * 2
-          anchors.verticalCenter: parent.verticalCenter
-
-          Text {
-            id: credsPill
-            textFormat: Text.PlainText
-            anchors.centerIn: parent
-            color: root.credsEnabled ? Commons.Color.warning : Commons.Color.accent
-            font.family: Style.font.family
-            font.pixelSize: Style.font.caption
-            font.bold: true
-            text: root.credsEnabled ? "ON" : "OFF"
-          }
-        }
-      }
-
-      Text {
-        textFormat: Text.PlainText
-        width: parent.width
-        wrapMode: Text.Wrap
-        color: root.subtleText
-        font.family: Style.font.family
-        font.pixelSize: Style.font.caption
-        text: root.credsEnabled
-          ? (root.credsEnabledAt !== ""
-             ? "Enabled at " + root.formatTimestamp(root.credsEnabledAt)
-             : "Tier-1 credential files are included in backups.")
-          : "Recommended: credential files are excluded from backups."
-      }
+      credsEnabled: root.credsEnabled
+      credsEnabledAt: root.credsEnabledAt
+      titleSize: Style.font.bodySmall
+      titleBold: false
+      subtleText: root.subtleText
+      disabledText: "Recommended: credential files are excluded from backups."
     }
 
     Button {

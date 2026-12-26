@@ -4,6 +4,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "../BakModel.js" as BakModel
+import "../components"
 
 Column {
   id: root
@@ -257,27 +258,10 @@ Column {
   }
 
   // bakMissing note.
-  Rectangle {
+  UnavailableState {
     visible: root.bakMissing
     width: parent.width
-    radius: Style.cornerRadius
-    color: Util.alpha(Commons.Color.urgent, 0.10)
-    implicitHeight: configMissingText.implicitHeight + Style.spacing.md * 2
-
-    Text {
-      id: configMissingText
-      textFormat: Text.PlainText
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: Style.spacing.lg
-      anchors.rightMargin: Style.spacing.lg
-      wrapMode: Text.Wrap
-      color: Commons.Color.foreground
-      font.family: Style.font.family
-      font.pixelSize: Style.font.bodySmall
-      text: "Configuration unavailable: install bak-cli and make sure `bak` is on PATH."
-    }
+    message: "Configuration unavailable: install bak-cli and make sure `bak` is on PATH."
   }
 
   // Loading skeleton.
@@ -335,56 +319,14 @@ Column {
       width: parent.width
       spacing: Style.spacing.md
 
-      Column {
+      CredsStatusBadge {
         Layout.fillWidth: true
-        spacing: Style.spacing.xxs
-
-        Row {
-          spacing: Style.spacing.sm
-
-          Text {
-            textFormat: Text.PlainText
-            text: "Include credentials"
-            color: Commons.Color.foreground
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-            font.bold: true
-            anchors.verticalCenter: parent.verticalCenter
-          }
-
-          Rectangle {
-            radius: Style.cornerRadius
-            color: Util.alpha(root.credsEnabled ? Commons.Color.warning : Commons.Color.accent, 0.16)
-            implicitWidth: credsStatePill.implicitWidth + Style.spacing.md * 2
-            implicitHeight: credsStatePill.implicitHeight + Style.spacing.hairline * 2
-            anchors.verticalCenter: parent.verticalCenter
-
-            Text {
-              id: credsStatePill
-              textFormat: Text.PlainText
-              anchors.centerIn: parent
-              color: root.credsEnabled ? Commons.Color.warning : Commons.Color.accent
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
-              font.bold: true
-              text: root.credsEnabled ? "ON" : "OFF"
-            }
-          }
-        }
-
-        Text {
-          textFormat: Text.PlainText
-          width: parent.width
-          wrapMode: Text.Wrap
-          color: root.subtleText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          text: root.credsEnabled
-            ? (root.credsEnabledAt !== ""
-               ? "Enabled at " + BakModel.shortTimestamp(root.credsEnabledAt)
-               : "Tier-1 credential files are included in backups.")
-            : "OFF (recommended). Enabling requires explicit confirmation."
-        }
+        credsEnabled: root.credsEnabled
+        credsEnabledAt: root.credsEnabledAt
+        titleSize: Style.font.body
+        titleBold: true
+        subtleText: root.subtleText
+        disabledText: "OFF (recommended). Enabling requires explicit confirmation."
       }
 
       ToggleSwitch {
@@ -1007,26 +949,13 @@ Column {
   PanelSeparator { visible: !root.showSkeleton }
 
   // Section 5 — Encrypted Export / Import (CLI only).
-  Rectangle {
+  UnavailableState {
     visible: !root.showSkeleton
     width: parent.width
-    radius: Style.cornerRadius
-    color: Util.alpha(Commons.Color.muted, 0.12)
-    implicitHeight: exportNote.implicitHeight + Style.spacing.md * 2
-
-    Text {
-      id: exportNote
-      textFormat: Text.PlainText
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      anchors.leftMargin: Style.spacing.lg
-      anchors.rightMargin: Style.spacing.lg
-      wrapMode: Text.Wrap
-      color: root.subtleText
-      font.family: Style.font.family
-      font.pixelSize: Style.font.caption
-      text: "For encrypted age bundles, use bak export / bak import in a terminal (not exposed in the bar popup)."
-    }
+    toneColor: Commons.Color.muted
+    toneOpacity: 0.12
+    textColor: root.subtleText
+    fontSize: Style.font.caption
+    message: "For encrypted age bundles, use bak export / bak import in a terminal (not exposed in the bar popup)."
   }
 }
