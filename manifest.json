@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.danielxxomg.bak",
   "name": "bak",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "author": "danielxxomg",
   "license": "MIT",
-  "description": "Local AI agent config snapshot status, two-phase undo, diff preview, and credential opt-in badge powered by bak --json.",
+  "description": "Local AI agent config snapshot status, history, diff preview, two-phase restore and undo, doctor diagnostics, allowlisted config, scheduled backups, and read-only hook snippets powered by bak --json.",
   "kinds": [
     "service",
     "bar-widget"
@@ -17,26 +17,43 @@
   "keepLoaded": false,
   "barWidget": {
     "displayName": "bak",
-    "description": "Monitor bak snapshot health, drift count, scheduler heartbeat, and credential opt-in state.",
+    "description": "Monitor bak snapshot health, drift count, scheduler status, and credential opt-in state.",
     "category": "Developer Tools",
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
       "pollIntervalSeconds": 60,
-      "recentLimit": 10
+      "recentLimit": 10,
+      "barDisplay": "compact"
     },
     "schema": [
       {
         "key": "pollIntervalSeconds",
         "type": "integer",
         "label": "Refresh interval (seconds)",
+        "min": 15,
+        "max": 3600,
+        "step": 15,
         "defaultValue": 60
       },
       {
         "key": "recentLimit",
         "type": "integer",
         "label": "Recent snapshots shown",
+        "min": 1,
+        "max": 50,
+        "step": 1,
         "defaultValue": 10
+      },
+      {
+        "key": "barDisplay",
+        "type": "enum",
+        "label": "Bar display mode",
+        "options": [
+          "compact",
+          "label"
+        ],
+        "defaultValue": "compact"
       }
     ]
   }

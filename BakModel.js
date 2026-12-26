@@ -1,32 +1,116 @@
 .pragma library
 
+var SCHEMA_VERSION = 1
 var MAX_JSON_BYTES = 131072
 var MAX_ERROR_CHARS = 240
-var MAX_LIST_ITEMS = 10
+var MAX_LIST_ITEMS = 50
 var MAX_DIFF_FILES = 50
 var MAX_DIFF_LINES = 80
-var MAX_DOCTOR_CHECKS = 20
-var REDACTED_MARKER = "[REDACTED: credential file]"
+var MAX_HUNK_LINES = 200
+var MAX_DOCTOR_CHECKS = 40
+var MAX_DEBOUNCE_SECONDS = 86400
+var MAX_LABEL_CHARS = 128
+var CONFIRM_TOKEN_RE = /^ctok_[A-Za-z0-9_-]{8,64}$/
+var REF_ID_RE = /^[A-Za-z0-9_.:-]{1,96}$/
+var AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
+var REDACTED_PLACEHOLDER = "[REDACTED: credential file]"
+var REDACTED_MARKER = REDACTED_PLACEHOLDER
+
+var BUILTIN_AGENTS = [
+  "antigravity",
+  "gemini",
+  "claude",
+  "codex",
+  "opencode",
+  "agents",
+  "pi",
+  "cursor",
+  "windsurf",
+  "kilocode",
+  "cline",
+  "roocode",
+  "kiro",
+  "omarchy",
+  "bak"
+]
+
+var VALID_SCHEDULE_INTERVALS = ["5m", "15m", "30m", "1h"]
+
+// Verified against bak-cli crates/bak-cli/src/ops.rs and crates/bak-cas/src/config_io.rs.
+var VALID_SYMLINK_POLICIES = [
+  "platform-default",
+  "preserve-relative",
+  "copy-content",
+  "skip"
+]
+
+var ALLOWED_REPO_STATES = {
+  clean: true,
+  drifted: true,
+  degraded: true,
+  error: true,
+  uninitialized: true,
+  unavailable: true
+}
+
+var BROWSER_DIRS = [
+  "google-chrome",
+  "chromium",
+  "chrome",
+  "brave-browser",
+  "microsoft-edge",
+  "firefox",
+  "mozilla",
+  "safari",
+  "antigravity"
+]
+
+var BROWSER_SECRET_FILES = {
+  "cookies": true,
+  "cookies-journal": true,
+  "cookies.sqlite": true,
+  "cookies.sqlite-wal": true,
+  "cookies.sqlite-shm": true,
+  "login data": true,
+  "login data-journal": true,
+  "login data for account": true,
+  "logins.json": true,
+  "key4.db": true,
+  "key3.db": true,
+  "web data": true
+}
+
+var EXACT_CREDENTIAL_FILES = {
+  ".credentials.json": true,
+  "oauth_creds.json": true,
+  "mcp-auth.json": true,
+  "mcp_oauth_tokens.json": true,
+  "plugin-secrets.json": true,
+  "settings_cache.json": true,
+  "google_accounts.json": true,
+  "account.json": true,
+  "credential-user-scope": true
+}
 
 function clipText(value, maxChars) {
-  var limit = maxChars > 0 ? maxChars : MAX_ERROR_CHARS
-  var text = String(value === undefined || value === null ? "" : value)
-  text = text.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
+  const limit = maxChars > 0 ? maxChars : MAX_ERROR_CHARS
+  let text = String(value === undefined || value === null ? "" : value)
+  text = text.replace(/[\r\n\t]+/g, " ").replace(/[\x00-\x1f\x7f]+/g, "").replace(/\s+/g, " ").trim()
   if (text.length <= limit) return text
   return text.slice(0, Math.max(0, limit - 3)) + "..."
 }
 
 function clipMultiline(value, maxLines, maxChars) {
-  var text = String(value === undefined || value === null ? "" : value)
-  var lines = text.split(/\r?\n/)
-  var lineLimit = maxLines > 0 ? maxLines : MAX_DIFF_LINES
-  var clipped = false
+  const text = String(value === undefined || value === null ? "" : value)
+  let lines = text.split(/\r?\n/)
+  const lineLimit = maxLines > 0 ? maxLines : MAX_DIFF_LINES
+  let clipped = false
   if (lines.length > lineLimit) {
     lines = lines.slice(0, lineLimit)
     clipped = true
   }
-  var joined = lines.join("\n")
-  var charLimit = maxChars > 0 ? maxChars : 4096
+  let joined = lines.join("\n")
+  const charLimit = maxChars > 0 ? maxChars : 4096
   if (joined.length > charLimit) {
     joined = joined.slice(0, Math.max(0, charLimit - 3)) + "..."
     clipped = true
@@ -38,171 +122,280 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
-function parseEnvelope(rawText, expectedCommand) {
-  var raw = String(rawText || "")
-  if (!raw.trim()) {
-    return {
-      ok: false,
-      data: null,
-      warnings: [],
-      error: { code: "EMPTY_OUTPUT", message: "bak returned empty output", retryable: true, hint: "" }
+function nonNegativeInt(value) {
+  const n = Number(value)
+  return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0
+}
+
+function validConfirmToken(token) {
+  return typeof token === "string" && CONFIRM_TOKEN_RE.test(token)
+}
+
+function validRefId(ref) {
+  return typeof ref === "string" && REF_ID_RE.test(ref)
+}
+
+function validAgentId(agent) {
+  return typeof agent === "string" && AGENT_ID_RE.test(agent)
+}
+
+function sanitizeLabel(label) {
+  if (label === undefined || label === null) return ""
+  let cleaned = String(label).replace(/[\x00-\x1f\x7f]+/g, "").trim()
+  if (!cleaned) return ""
+  if (cleaned.length > MAX_LABEL_CHARS) cleaned = cleaned.slice(0, MAX_LABEL_CHARS).trim()
+  return cleaned
+}
+
+function validRelPath(path) {
+  if (typeof path !== "string") return false
+  if (!path || path.length > 512) return false
+  if (/[\x00-\x1f\x7f]/.test(path)) return false
+  if (path.charAt(0) === "/" || path.charAt(0) === "\\") return false
+  if (/^[A-Za-z]:/.test(path)) return false
+  const parts = path.split(/[\/\\]/)
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i]
+    if (!seg || seg === "." || seg === "..") return false
+  }
+  return true
+}
+
+function hasExtension(file, ext) {
+  const dot = file.lastIndexOf(".")
+  return dot > 0 && file.slice(dot + 1) === ext
+}
+
+function hasDirPrefix(folded, dir) {
+  let start = 0
+  while (start <= folded.length - dir.length) {
+    const pos = folded.indexOf(dir, start)
+    if (pos === -1) return false
+    const startsOk = pos === 0 || folded.charAt(pos - 1) === "/"
+    const endsOk = folded.charAt(pos + dir.length) === "/"
+    if (startsOk && endsOk) return true
+    start = pos + 1
+  }
+  return false
+}
+
+function hasPathSegment(folded, seg) {
+  const parts = folded.split("/")
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] === seg) return true
+  }
+  return false
+}
+
+// Mirrors crates/bak-core/src/policy.rs Tier 0 and Tier 1 path classification.
+function isCredentialPath(path) {
+  if (typeof path !== "string" || !path) return false
+  const folded = path.replace(/\\/g, "/").toLowerCase().replace(/^\/+/, "")
+  const slash = folded.lastIndexOf("/")
+  const file = slash === -1 ? folded : folded.slice(slash + 1)
+
+  if (hasDirPrefix(folded, ".local/state/omarchy/agent-accounts")) return true
+  if (hasDirPrefix(folded, ".local/state/omarchy/agents/accounts")) return true
+  if (hasDirPrefix(folded, ".config/omarchy/credentials")) return true
+  if (folded.startsWith(".ssh/id_") || folded.indexOf("/.ssh/id_") !== -1) return true
+  if (hasExtension(file, "pem") || hasExtension(file, "p12") || hasExtension(file, "pfx")) return true
+  if (folded === "library/keychains/login.keychain-db" || folded.endsWith("/library/keychains/login.keychain-db")) return true
+  if (hasExtension(file, "agekey")) return true
+  if (folded.startsWith("bak/v2/identity") || folded.indexOf("/bak/v2/identity") !== -1) return true
+
+  let inBrowser = false
+  for (let i = 0; i < BROWSER_DIRS.length; i++) {
+    if (hasPathSegment(folded, BROWSER_DIRS[i])) {
+      inBrowser = true
+      break
     }
+  }
+  if (inBrowser && BROWSER_SECRET_FILES[file]) return true
+
+  if (hasDirPrefix(folded, ".config/opencode/secrets") || hasDirPrefix(folded, "opencode/secrets")) return true
+  if (hasPathSegment(folded, "mcp-oauth")) return true
+  if (EXACT_CREDENTIAL_FILES[file]) return true
+  if (file === "auth.json" || file.startsWith("auth.json.")) return true
+  if (file.startsWith(".claude-") && hasExtension(file, "json")) return true
+  if (file === ".env" || file.startsWith(".env.")) return true
+
+  return false
+}
+
+function failEnvelope(code, message, retryable, hint, command, warnings, rawError) {
+  return {
+    ok: false,
+    command: command ? clipText(command, 32) : "",
+    data: null,
+    warnings: Array.isArray(warnings) ? warnings : [],
+    error: {
+      code: clipText(code || "CLI_ERROR", 48),
+      message: clipText(message || "bak command failed", MAX_ERROR_CHARS),
+      hint: clipText(hint || "", MAX_ERROR_CHARS),
+      retryable: retryable === true
+    },
+    rawError: clipText(rawError || message || "", MAX_ERROR_CHARS)
+  }
+}
+
+function parseEnvelope(rawText, expectedCommand) {
+  const raw = String(rawText === undefined || rawText === null ? "" : rawText)
+  if (!raw.trim()) {
+    return failEnvelope("EMPTY_OUTPUT", "bak returned empty output", true, "", expectedCommand || "", [], "")
   }
   if (raw.length > MAX_JSON_BYTES) {
-    return {
-      ok: false,
-      data: null,
-      warnings: [],
-      error: { code: "RESPONSE_TOO_LARGE", message: "bak JSON response exceeded safety limit", retryable: false, hint: "" }
-    }
+    return failEnvelope("RESPONSE_TOO_LARGE", "bak JSON response exceeded safety limit", false, "", expectedCommand || "", [], "")
   }
 
-  var parsed
+  let parsed
   try {
     parsed = JSON.parse(raw)
   } catch (err) {
-    return {
-      ok: false,
-      data: null,
-      warnings: [],
-      error: { code: "INVALID_JSON", message: "failed to parse bak JSON response", retryable: false, hint: "" }
-    }
+    return failEnvelope("INVALID_JSON", "failed to parse bak JSON response", false, "", expectedCommand || "", [], raw)
   }
 
-  if (!isPlainObject(parsed) || parsed.schema_version !== 1 || typeof parsed.ok !== "boolean") {
-    return {
-      ok: false,
-      data: null,
-      warnings: [],
-      error: { code: "SCHEMA_MISMATCH", message: "unsupported bak JSON schema version", retryable: false, hint: "" }
-    }
+  if (!isPlainObject(parsed) || parsed.schema_version !== SCHEMA_VERSION || typeof parsed.ok !== "boolean") {
+    return failEnvelope("SCHEMA_MISMATCH", "unsupported bak JSON schema version", false, "", "", [], raw)
   }
 
-  if (expectedCommand && parsed.command && parsed.command !== expectedCommand) {
-    return {
-      ok: false,
-      data: null,
-      warnings: [],
-      error: { code: "COMMAND_MISMATCH", message: "unexpected bak command response", retryable: false, hint: "" }
-    }
+  const cmd = parsed.command ? clipText(parsed.command, 32) : ""
+  if (expectedCommand && cmd && cmd !== expectedCommand) {
+    return failEnvelope("COMMAND_MISMATCH", "unexpected bak command response", false, "", cmd, [], "")
   }
 
-  var warnings = []
+  const warnings = []
   if (Array.isArray(parsed.warnings)) {
-    for (var i = 0; i < Math.min(parsed.warnings.length, 10); i++) {
+    for (let i = 0; i < Math.min(parsed.warnings.length, 10); i++) {
       warnings.push(clipText(parsed.warnings[i], MAX_ERROR_CHARS))
     }
   }
 
   if (!parsed.ok) {
-    var errObj = isPlainObject(parsed.error) ? parsed.error : {}
-    return {
-      ok: false,
-      data: null,
-      warnings: warnings,
-      error: {
-        code: clipText(errObj.code || "CLI_ERROR", 48),
-        message: clipText(errObj.message || "bak command failed", MAX_ERROR_CHARS),
-        retryable: errObj.retryable === true,
-        hint: clipText(errObj.hint || "", MAX_ERROR_CHARS)
-      }
-    }
+    const errObj = isPlainObject(parsed.error) ? parsed.error : {}
+    const msg = errObj.message || "bak command failed"
+    return failEnvelope(
+      errObj.code || "CLI_ERROR",
+      msg,
+      errObj.retryable === true,
+      errObj.hint || "",
+      cmd,
+      warnings,
+      msg
+    )
   }
 
   if (!isPlainObject(parsed.data)) {
-    return {
-      ok: false,
-      data: null,
-      warnings: warnings,
-      error: { code: "INVALID_DATA", message: "bak response missing data object", retryable: false, hint: "" }
-    }
+    return failEnvelope("INVALID_DATA", "bak response missing data object", false, "", cmd, warnings, "")
   }
 
-  return { ok: true, data: parsed.data, warnings: warnings, error: null }
+  return { ok: true, command: cmd, data: parsed.data, warnings: warnings, error: null, rawError: "" }
 }
 
 function normalizeSnapshot(entry) {
   if (!isPlainObject(entry)) return null
-  var id = clipText(entry.id || "", 96)
+  const id = clipText(entry.id || "", 96)
   if (!id) return null
-  var agents = []
+  const agents = []
   if (Array.isArray(entry.agents)) {
-    for (var i = 0; i < Math.min(entry.agents.length, 12); i++) {
-      agents.push(clipText(entry.agents[i], 32))
+    for (let i = 0; i < Math.min(entry.agents.length, 16); i++) {
+      const a = clipText(entry.agents[i], 32)
+      if (a) agents.push(a)
     }
   }
   return {
     id: id,
     createdAt: clipText(entry.created_at || "", 40),
     reason: clipText(entry.reason || "manual", 24),
-    label: entry.label === null || entry.label === undefined ? "" : clipText(entry.label, 80),
+    label: entry.label === null || entry.label === undefined ? "" : clipText(entry.label, MAX_LABEL_CHARS),
     agents: agents,
-    fileCount: Number.isFinite(Number(entry.file_count)) ? Math.max(0, Math.round(Number(entry.file_count))) : 0,
-    dedupBytes: Number.isFinite(Number(entry.dedup_bytes)) ? Math.max(0, Math.round(Number(entry.dedup_bytes))) : 0,
+    fileCount: nonNegativeInt(entry.file_count),
+    dedupBytes: nonNegativeInt(entry.dedup_bytes),
     containsCredentials: entry.contains_credentials === true,
     containsRotatingAuth: entry.contains_rotating_auth === true
   }
 }
 
 function parseStatus(rawText) {
-  var env = parseEnvelope(rawText, "status")
+  const env = parseEnvelope(rawText, "status")
   if (!env.ok) return env
-  var data = env.data
-  var scheduler = isPlainObject(data.scheduler) ? data.scheduler : {}
-  var security = isPlainObject(data.security) ? data.security : {}
-  var lastSnap = normalizeSnapshot(data.last_snapshot)
-  var rawState = String(data.state || "unknown")
-  var allowedStates = { clean: true, drifted: true, degraded: true, error: true, uninitialized: true, unavailable: true }
-  var state = allowedStates[rawState] ? rawState : "unknown"
-  var driftedCount = Number.isFinite(Number(data.drifted_count))
-    ? Math.max(0, Math.round(Number(data.drifted_count)))
-    : 0
-  var agents = []
+  const data = env.data
+  const scheduler = isPlainObject(data.scheduler) ? data.scheduler : {}
+  const security = isPlainObject(data.security) ? data.security : {}
+  const lastSnap = normalizeSnapshot(data.last_snapshot)
+  const rawState = String(data.state || "unknown")
+  const state = ALLOWED_REPO_STATES[rawState] ? rawState : "unknown"
+  const driftedCount = nonNegativeInt(data.drifted_count)
+  const agents = []
   if (Array.isArray(data.tracked_agents)) {
-    for (var i = 0; i < Math.min(data.tracked_agents.length, 16); i++) {
-      agents.push(clipText(data.tracked_agents[i], 32))
+    for (let i = 0; i < Math.min(data.tracked_agents.length, 24); i++) {
+      const a = clipText(data.tracked_agents[i], 32)
+      if (a) agents.push(a)
     }
+  }
+  const schedObj = {
+    installed: scheduler.installed === true,
+    enabled: scheduler.enabled === true ? true : (scheduler.enabled === false ? false : null),
+    backend: clipText(scheduler.backend || "", 32),
+    intervalSeconds: nonNegativeInt(scheduler.interval_seconds),
+    lastRunAt: scheduler.last_run_at ? clipText(scheduler.last_run_at, 40) : "",
+    stale: scheduler.stale === true
+  }
+  const secObj = {
+    includeCredentials: security.include_credentials === true,
+    includeCredentialsEnabledAt: security.include_credentials_enabled_at
+      ? clipText(security.include_credentials_enabled_at, 40)
+      : "",
+    storeMode: clipText(security.store_mode || "", 24)
   }
   return {
     ok: true,
+    command: "status",
     warnings: env.warnings,
     error: null,
+    rawError: "",
     data: {
       state: state,
+      repoState: state,
       trackedAgents: agents,
       driftedCount: driftedCount,
       lastSnapshot: lastSnap,
-      schedulerInstalled: scheduler.installed === true,
-      schedulerBackend: clipText(scheduler.backend || "", 32),
-      schedulerIntervalSeconds: Number.isFinite(Number(scheduler.interval_seconds))
-        ? Math.max(0, Math.round(Number(scheduler.interval_seconds)))
-        : 0,
-      schedulerLastRunAt: scheduler.last_run_at ? clipText(scheduler.last_run_at, 40) : "",
-      schedulerStale: scheduler.stale === true,
-      includeCredentials: security.include_credentials === true,
-      includeCredentialsEnabledAt: security.include_credentials_enabled_at
-        ? clipText(security.include_credentials_enabled_at, 40)
-        : "",
-      storeMode: clipText(security.store_mode || "", 24)
+      scheduler: schedObj,
+      security: secObj,
+      statusWarnings: env.warnings.slice(),
+      schedulerInstalled: schedObj.installed,
+      schedulerEnabled: schedObj.enabled,
+      schedulerBackend: schedObj.backend,
+      schedulerIntervalSeconds: schedObj.intervalSeconds,
+      schedulerLastRunAt: schedObj.lastRunAt,
+      schedulerStale: schedObj.stale,
+      includeCredentials: secObj.includeCredentials,
+      includeCredentialsEnabledAt: secObj.includeCredentialsEnabledAt,
+      storeMode: secObj.storeMode
     }
   }
 }
 
 function parseList(rawText, maxItems) {
-  var env = parseEnvelope(rawText, "list")
+  const env = parseEnvelope(rawText, "list")
   if (!env.ok) return env
-  var cap = maxItems > 0 ? Math.min(maxItems, 50) : MAX_LIST_ITEMS
-  var snapshots = []
-  var rawList = Array.isArray(env.data.snapshots) ? env.data.snapshots : []
-  for (var i = 0; i < Math.min(rawList.length, cap); i++) {
-    var snap = normalizeSnapshot(rawList[i])
+  const cap = maxItems > 0 ? Math.min(Math.round(Number(maxItems)), 200) : MAX_LIST_ITEMS
+  const snapshots = []
+  const rawList = Array.isArray(env.data.snapshots) ? env.data.snapshots : []
+  for (let i = 0; i < Math.min(rawList.length, cap); i++) {
+    const snap = normalizeSnapshot(rawList[i])
     if (snap) snapshots.push(snap)
   }
+  const limit = Number.isFinite(Number(env.data.limit))
+    ? Math.max(1, Math.min(200, Math.round(Number(env.data.limit))))
+    : cap
   return {
     ok: true,
+    command: "list",
     warnings: env.warnings,
     error: null,
+    rawError: "",
     data: {
+      limit: limit,
       snapshots: snapshots,
       nextCursor: env.data.next_cursor ? clipText(env.data.next_cursor, 96) : ""
     }
@@ -210,162 +403,224 @@ function parseList(rawText, maxItems) {
 }
 
 function parseSnap(rawText) {
-  var env = parseEnvelope(rawText, "snap")
+  const env = parseEnvelope(rawText, "snap")
   if (!env.ok) return env
-  var d = env.data
+  const d = env.data
   return {
     ok: true,
+    command: "snap",
     warnings: env.warnings,
     error: null,
+    rawError: "",
     data: {
       created: d.created === true,
       reason: clipText(d.reason || "manual", 24),
-      snapshotId: clipText(d.snapshot_id || "", 96),
+      snapshotId: d.snapshot_id ? clipText(d.snapshot_id, 96) : "",
       containsCredentials: d.contains_credentials === true,
-      skippedCount: Number.isFinite(Number(d.skipped_count)) ? Math.max(0, Math.round(Number(d.skipped_count))) : 0,
-      dedupBytes: Number.isFinite(Number(d.dedup_bytes)) ? Math.max(0, Math.round(Number(d.dedup_bytes))) : 0
+      skippedCount: nonNegativeInt(d.skipped_count),
+      dedupBytes: nonNegativeInt(d.dedup_bytes)
     }
   }
 }
 
 function parseDiff(rawText) {
-  var env = parseEnvelope(rawText, "diff")
+  const env = parseEnvelope(rawText, "diff")
   if (!env.ok) return env
-  var d = env.data
-  var files = []
-  var rawFiles = Array.isArray(d.files) ? d.files : []
-  var truncated = d.truncated === true || rawFiles.length > MAX_DIFF_FILES
-  for (var i = 0; i < Math.min(rawFiles.length, MAX_DIFF_FILES); i++) {
-    var item = rawFiles[i]
+  const d = env.data
+  const files = []
+  const rawFiles = Array.isArray(d.files) ? d.files : []
+  const maxLines = Number.isFinite(Number(d.max_lines))
+    ? Math.max(1, Math.min(MAX_HUNK_LINES, Math.round(Number(d.max_lines))))
+    : MAX_DIFF_LINES
+  const statOnly = d.stat_only === true
+  let truncated = d.truncated === true || rawFiles.length > MAX_DIFF_FILES
+  const totalFileCount = rawFiles.length
+  const filesTruncated = rawFiles.length > MAX_DIFF_FILES
+  for (let i = 0; i < Math.min(rawFiles.length, MAX_DIFF_FILES); i++) {
+    const item = rawFiles[i]
     if (!isPlainObject(item)) continue
-    var status = clipText(item.status || "modified", 24)
-    var isRedacted = item.redacted === true || status === "skipped_credential"
-    var hunkText = ""
+    const filePath = clipText(item.path || "", 240)
+    const status = clipText(item.status || "modified", 24)
+    const isRedacted = item.redacted === true || status === "skipped_credential" || isCredentialPath(filePath)
+    let hunkText = ""
+    let linesAdded = 0
+    let linesRemoved = 0
+    let sizeBytes = null
+    let sha256Prefix = null
     if (isRedacted) {
-      hunkText = REDACTED_MARKER
-    } else if (item.hunk !== null && item.hunk !== undefined) {
-      var clippedHunk = clipMultiline(item.hunk, MAX_DIFF_LINES, 2048)
-      hunkText = clippedHunk.text
-      if (clippedHunk.clipped) truncated = true
+      hunkText = REDACTED_PLACEHOLDER
+    } else {
+      linesAdded = nonNegativeInt(item.lines_added)
+      linesRemoved = nonNegativeInt(item.lines_removed)
+      sizeBytes = item.size_bytes === null || item.size_bytes === undefined ? null : nonNegativeInt(item.size_bytes)
+      sha256Prefix = item.sha256_prefix ? clipText(item.sha256_prefix, 24) : null
+      if (!statOnly && item.hunk !== null && item.hunk !== undefined) {
+        const clippedHunk = clipMultiline(item.hunk, maxLines, 4096)
+        hunkText = clippedHunk.text
+        if (clippedHunk.clipped) truncated = true
+      }
     }
     files.push({
-      path: clipText(item.path || "", 180),
-      agent: clipText(item.agent || "", 32),
+      path: filePath,
+      agent: item.agent ? clipText(item.agent, 32) : "",
       status: status,
       binary: item.binary === true,
       redacted: isRedacted,
-      linesAdded: Number.isFinite(Number(item.lines_added)) ? Math.max(0, Math.round(Number(item.lines_added))) : 0,
-      linesRemoved: Number.isFinite(Number(item.lines_removed)) ? Math.max(0, Math.round(Number(item.lines_removed))) : 0,
-      hunk: hunkText
+      sizeBytes: sizeBytes,
+      sha256Prefix: sha256Prefix,
+      hunk: hunkText,
+      linesAdded: linesAdded,
+      linesRemoved: linesRemoved
     })
   }
+  const fromRef = d.from ? clipText(d.from, 96) : ""
+  const toRef = d.to ? clipText(d.to, 96) : "live"
   return {
     ok: true,
+    command: "diff",
     warnings: env.warnings,
     error: null,
+    rawError: "",
     data: {
-      fromId: clipText(d.from || "", 96),
-      toRef: clipText(d.to || "live", 96),
-      statOnly: d.stat_only === true,
+      from: fromRef,
+      fromId: fromRef,
+      to: toRef,
+      toRef: toRef,
+      statOnly: statOnly,
+      maxLines: maxLines,
       truncated: truncated,
       files: files
     }
   }
 }
 
-function parseRestoreOrUndo(rawText, expectedCommand) {
-  var env = parseEnvelope(rawText, expectedCommand)
+function parseRestore(rawText, expectedCommand) {
+  const env = parseEnvelope(rawText, expectedCommand || "")
   if (!env.ok) return env
-  var d = env.data
-  var phase = d.phase === "applied" ? "applied" : "preview"
-  var files = []
-  var rawFiles = Array.isArray(d.files) ? d.files : []
-  for (var i = 0; i < Math.min(rawFiles.length, MAX_DIFF_FILES); i++) {
-    var entry = rawFiles[i]
+  if (!expectedCommand && env.command !== "restore" && env.command !== "undo") {
+    return failEnvelope("COMMAND_MISMATCH", "unexpected bak command response", false, "", env.command, env.warnings, "")
+  }
+  const d = env.data
+  const phase = d.phase === "applied" ? "applied" : "preview"
+  const files = []
+  const rawFiles = Array.isArray(d.files) ? d.files : []
+  const totalFileCount = rawFiles.length
+  const filesTruncated = rawFiles.length > MAX_DIFF_FILES
+  for (let i = 0; i < Math.min(rawFiles.length, MAX_DIFF_FILES); i++) {
+    const entry = rawFiles[i]
     if (!isPlainObject(entry)) continue
+    const filePath = clipText(entry.path || "", 240)
     files.push({
-      path: clipText(entry.path || "", 180),
+      path: filePath,
       action: clipText(entry.action || "restore", 24),
-      isCredential: entry.is_credential === true
+      isCredential: entry.is_credential === true || isCredentialPath(filePath)
     })
   }
-  var warnings = env.warnings.slice()
+  const warnings = env.warnings.slice()
   if (Array.isArray(d.warnings)) {
-    for (var j = 0; j < Math.min(d.warnings.length, 10); j++) {
-      var msg = clipText(d.warnings[j], MAX_ERROR_CHARS)
+    for (let j = 0; j < Math.min(d.warnings.length, 10); j++) {
+      const msg = clipText(d.warnings[j], MAX_ERROR_CHARS)
       if (warnings.indexOf(msg) === -1) warnings.push(msg)
     }
   }
-  var token = phase === "preview" && d.confirm_token ? clipText(d.confirm_token, 80) : ""
-  if (phase === "preview" && token && !/^ctok_[A-Za-z0-9_-]{8,64}$/.test(token)) {
-    return {
-      ok: false,
-      data: null,
-      warnings: warnings,
-      error: { code: "INVALID_CONFIRM_TOKEN", message: "bak returned an invalid restore confirm token", retryable: true, hint: "" }
-    }
+  const token = phase === "preview" && d.confirm_token ? clipText(d.confirm_token, 80) : ""
+  if (phase === "preview" && token && !validConfirmToken(token)) {
+    return failEnvelope(
+      "INVALID_CONFIRM_TOKEN",
+      "bak returned an invalid restore confirm token",
+      true,
+      "Re-run preview to request a fresh token.",
+      env.command,
+      warnings,
+      ""
+    )
   }
   return {
     ok: true,
+    command: env.command,
     warnings: warnings,
     error: null,
+    rawError: "",
     data: {
+      command: env.command,
       phase: phase,
       targetSnapshotId: clipText(d.target_snapshot_id || "", 96),
       confirmToken: token,
       expiresAt: d.expires_at ? clipText(d.expires_at, 40) : "",
       safetySnapshotId: d.safety_snapshot_id ? clipText(d.safety_snapshot_id, 96) : "",
-      restoredCount: Number.isFinite(Number(d.restored_count)) ? Math.max(0, Math.round(Number(d.restored_count))) : 0,
-      skippedCredentialCount: Number.isFinite(Number(d.skipped_credential_count))
-        ? Math.max(0, Math.round(Number(d.skipped_credential_count)))
-        : 0,
+      restoredCount: nonNegativeInt(d.restored_count),
+      skippedCredentialCount: nonNegativeInt(d.skipped_credential_count),
       files: files,
+      totalFileCount: totalFileCount,
+      filesTruncated: filesTruncated,
       warnings: warnings
     }
   }
 }
 
+function parseRestoreOrUndo(rawText, expectedCommand) {
+  return parseRestore(rawText, expectedCommand)
+}
+
 function parseDoctor(rawText) {
-  var env = parseEnvelope(rawText, "doctor")
+  const env = parseEnvelope(rawText, "doctor")
   if (!env.ok) return env
-  var d = env.data
-  var checks = []
-  var rawChecks = Array.isArray(d.checks) ? d.checks : []
-  for (var i = 0; i < Math.min(rawChecks.length, MAX_DOCTOR_CHECKS); i++) {
-    var c = rawChecks[i]
+  const d = env.data
+  const checks = []
+  const rawChecks = Array.isArray(d.checks) ? d.checks : []
+  for (let i = 0; i < Math.min(rawChecks.length, MAX_DOCTOR_CHECKS); i++) {
+    const c = rawChecks[i]
     if (!isPlainObject(c)) continue
+    const rawStatus = clipText(c.status || "warn", 16)
+    const status = (rawStatus === "pass" || rawStatus === "warn" || rawStatus === "fail" || rawStatus === "skip")
+      ? rawStatus
+      : "warn"
     checks.push({
       id: clipText(c.id || "", 48),
-      status: clipText(c.status || "warn", 16),
+      status: status,
       message: clipText(c.message || "", MAX_ERROR_CHARS),
       hint: c.hint ? clipText(c.hint, MAX_ERROR_CHARS) : ""
     })
   }
-  var broken = []
-  var rawBroken = Array.isArray(d.broken_symlinks) ? d.broken_symlinks : []
-  for (var j = 0; j < Math.min(rawBroken.length, 10); j++) {
-    var b = rawBroken[j]
+  const broken = []
+  const rawBroken = Array.isArray(d.broken_symlinks) ? d.broken_symlinks : []
+  for (let j = 0; j < Math.min(rawBroken.length, 25); j++) {
+    const b = rawBroken[j]
     if (!isPlainObject(b)) continue
     broken.push({
-      path: clipText(b.path || "", 180),
-      agent: clipText(b.agent || "", 32),
+      path: clipText(b.path || "", 240),
+      agent: b.agent ? clipText(b.agent, 32) : "",
       reason: clipText(b.reason || "", 120)
     })
   }
-  var exclusions = isPlainObject(d.omarchy_exclusions) ? d.omarchy_exclusions : {}
+  const exclusions = isPlainObject(d.omarchy_exclusions) ? d.omarchy_exclusions : {}
+  const rules = []
+  if (Array.isArray(exclusions.rules)) {
+    for (let k = 0; k < Math.min(exclusions.rules.length, 24); k++) {
+      const r = clipText(exclusions.rules[k], 120)
+      if (r) rules.push(r)
+    }
+  }
+  const omarchyObj = {
+    detected: exclusions.detected === true,
+    skippedSymlinkCount: nonNegativeInt(exclusions.skipped_symlink_count),
+    accountStoreExcluded: exclusions.account_store_excluded === true,
+    rules: rules
+  }
   return {
     ok: true,
+    command: "doctor",
     warnings: env.warnings,
     error: null,
+    rawError: "",
     data: {
       healthy: d.healthy === true,
       checks: checks,
       v1DetectedReadOnly: d.v1_detected_read_only === true,
-      omarchyDetected: exclusions.detected === true,
-      skippedSymlinkCount: Number.isFinite(Number(exclusions.skipped_symlink_count))
-        ? Math.max(0, Math.round(Number(exclusions.skipped_symlink_count)))
-        : 0,
-      accountStoreExcluded: exclusions.account_store_excluded === true,
+      omarchyExclusions: omarchyObj,
+      omarchyDetected: omarchyObj.detected,
+      skippedSymlinkCount: omarchyObj.skippedSymlinkCount,
+      accountStoreExcluded: omarchyObj.accountStoreExcluded,
       brokenSymlinks: broken,
       includeCredentials: d.include_credentials === true,
       includeCredentialsEnabledAt: d.include_credentials_enabled_at
@@ -375,8 +630,91 @@ function parseDoctor(rawText) {
   }
 }
 
+function parseConfig(rawText) {
+  const env = parseEnvelope(rawText, "config")
+  if (!env.ok) return env
+  const d = env.data
+  const rawPolicy = clipText(d.symlink_policy || "platform-default", 32)
+  const symlinkPolicy = VALID_SYMLINK_POLICIES.indexOf(rawPolicy) !== -1 ? rawPolicy : "platform-default"
+  const debounce = nonNegativeInt(d.debounce_seconds)
+  const volatileDebounce = nonNegativeInt(d.volatile_debounce_seconds)
+  return {
+    ok: true,
+    command: "config",
+    warnings: env.warnings,
+    error: null,
+    rawError: "",
+    data: {
+      action: clipText(d.action || "show", 16),
+      includeCredentials: d.include_credentials === true,
+      includeCredentialsEnabledAt: d.include_credentials_enabled_at
+        ? clipText(d.include_credentials_enabled_at, 40)
+        : "",
+      debounceSeconds: debounce > 0 ? Math.min(debounce, MAX_DEBOUNCE_SECONDS) : 60,
+      volatileDebounceSeconds: volatileDebounce > 0 ? Math.min(volatileDebounce, MAX_DEBOUNCE_SECONDS) : 900,
+      symlinkPolicy: symlinkPolicy,
+      key: d.key ? clipText(d.key, 48) : "",
+      value: d.value === null || d.value === undefined ? "" : clipText(d.value, 64)
+    }
+  }
+}
+
+function parseSchedule(rawText) {
+  const env = parseEnvelope(rawText, "schedule")
+  if (!env.ok) return env
+  const d = env.data
+  return {
+    ok: true,
+    command: "schedule",
+    warnings: env.warnings,
+    error: null,
+    rawError: "",
+    data: {
+      action: clipText(d.action || "status", 16),
+      profile: clipText(d.profile || "default", 32),
+      backend: clipText(d.backend || "", 32),
+      installed: d.installed === true,
+      enabled: d.enabled === true ? true : (d.enabled === false ? false : null),
+      intervalSeconds: nonNegativeInt(d.interval_seconds)
+    }
+  }
+}
+
+function parseHookStatus(rawText) {
+  const env = parseEnvelope(rawText, "hook")
+  if (!env.ok) return env
+  const d = env.data
+  const snippets = []
+  const rawSnippets = Array.isArray(d.snippets) ? d.snippets : []
+  for (let i = 0; i < Math.min(rawSnippets.length, 16); i++) {
+    const s = rawSnippets[i]
+    if (!isPlainObject(s)) continue
+    const clippedSnippet = clipMultiline(s.snippet === undefined || s.snippet === null ? "" : s.snippet, 120, 4096)
+    snippets.push({
+      agent: clipText(s.agent || "", 32),
+      targetPath: clipText(s.target_path || "", 240),
+      snippet: clippedSnippet.text
+    })
+  }
+  const debounce = nonNegativeInt(d.debounce_seconds)
+  const volatileDebounce = nonNegativeInt(d.volatile_debounce_seconds)
+  return {
+    ok: true,
+    command: "hook",
+    warnings: env.warnings,
+    error: null,
+    rawError: "",
+    data: {
+      action: clipText(d.action || "status", 16),
+      debounceSeconds: debounce > 0 ? Math.min(debounce, MAX_DEBOUNCE_SECONDS) : 60,
+      volatileDebounceSeconds: volatileDebounce > 0 ? Math.min(volatileDebounce, MAX_DEBOUNCE_SECONDS) : 900,
+      snippets: snippets
+    }
+  }
+}
+
 function formatBytes(bytes) {
-  var value = Number(bytes)
+  const value = Number(bytes)
   if (!Number.isFinite(value) || value < 0) return "0 B"
   if (value < 1024) return Math.round(value) + " B"
   if (value < 1024 * 1024) return (value / 1024).toFixed(1) + " KiB"
@@ -384,15 +722,118 @@ function formatBytes(bytes) {
 }
 
 function shortTimestamp(iso) {
-  var s = String(iso || "")
-  var match = s.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/)
-  if (!match) return clipText(s, 20)
-  return match[1] + " " + match[2] + "Z"
+  const s = String(iso || "").trim()
+  if (!s) return ""
+  const pad = function(n) { return n < 10 ? "0" + n : String(n) }
+  const match = s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i)
+  if (!match) {
+    const fallbackMs = Date.parse(s)
+    if (!Number.isFinite(fallbackMs)) return clipText(s, 20)
+    const dt = new Date(fallbackMs)
+    return dt.getUTCFullYear() + "-" + pad(dt.getUTCMonth() + 1) + "-" + pad(dt.getUTCDate())
+      + " " + pad(dt.getUTCHours()) + ":" + pad(dt.getUTCMinutes()) + " UTC"
+  }
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = Number(match[4])
+  const minute = Number(match[5])
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) return clipText(s, 20)
+  const tz = match[6] || ""
+  if (!tz) {
+    return match[1] + "-" + match[2] + "-" + match[3] + " " + match[4] + ":" + match[5]
+  }
+  const normIso = tz.indexOf(":") === -1 && tz.length === 5
+    ? s.slice(0, s.length - 2) + ":" + s.slice(s.length - 2)
+    : s
+  const parsedMs = Date.parse(normIso)
+  if (!Number.isFinite(parsedMs)) return clipText(s, 20)
+  const localDt = new Date(parsedMs)
+  return localDt.getFullYear() + "-" + pad(localDt.getMonth() + 1) + "-" + pad(localDt.getDate())
+    + " " + pad(localDt.getHours()) + ":" + pad(localDt.getMinutes())
+}
+
+function shortSnapshotId(id) {
+  const s = clipText(id || "", 96)
+  if (!s) return ""
+  if (s.length <= 16) return s
+  return s.slice(0, 8) + "\u2026" + s.slice(-6)
+}
+
+function relativeAge(iso, nowMs) {
+  const s = String(iso || "").trim()
+  if (!s) return ""
+  const ts = Date.parse(s)
+  if (!Number.isFinite(ts)) return ""
+  const ref = nowMs !== undefined && nowMs !== null && Number.isFinite(Number(nowMs))
+    ? Number(nowMs)
+    : Date.now()
+  const diffSec = Math.floor((ref - ts) / 1000)
+  if (diffSec < 45) return "now"
+  if (diffSec < 3600) return Math.max(1, Math.floor(diffSec / 60)) + "m ago"
+  if (diffSec < 86400) return Math.floor(diffSec / 3600) + "h ago"
+  if (diffSec < 86400 * 30) return Math.floor(diffSec / 86400) + "d ago"
+  if (diffSec < 86400 * 365) return Math.floor(diffSec / (86400 * 30)) + "mo ago"
+  return Math.floor(diffSec / (86400 * 365)) + "y ago"
+}
+
+function parseHunkLines(hunkText) {
+  if (!hunkText) return []
+  const lines = String(hunkText).split(/\r?\n/)
+  const out = []
+  const limit = Math.min(lines.length, MAX_HUNK_LINES)
+  for (let i = 0; i < limit; i++) {
+    const line = lines[i]
+    if (line === REDACTED_PLACEHOLDER) {
+      out.push({ kind: "redacted", text: line })
+    } else if (/^(@@|---|\+\+\+|diff\s|index\s|\\ No newline)/.test(line)) {
+      out.push({ kind: "meta", text: line })
+    } else if (line.charAt(0) === "+") {
+      out.push({ kind: "add", text: line })
+    } else if (line.charAt(0) === "-") {
+      out.push({ kind: "del", text: line })
+    } else {
+      out.push({ kind: "ctx", text: line })
+    }
+  }
+  return out
+}
+
+function statusTone(repoState, bakMissing, schedulerStale, includeCredentials, hasError) {
+  if (bakMissing || hasError || repoState === "error" || repoState === "unavailable") return "urgent"
+  if (repoState === "degraded" || repoState === "drifted" || schedulerStale || includeCredentials) return "warning"
+  if (repoState === "clean") return "accent"
+  return "muted"
+}
+
+function statusHeadline(repoState, bakMissing, driftedCount) {
+  if (bakMissing) return "bak not found"
+  if (repoState === "loading") return "Checking snapshots..."
+  if (repoState === "uninitialized") return "Not initialized"
+  if (repoState === "clean") return "All clean"
+  if (repoState === "drifted") {
+    const n = nonNegativeInt(driftedCount)
+    if (n === 1) return "1 file drifted"
+    if (n > 1) return n + " files drifted"
+    return "Changes detected"
+  }
+  if (repoState === "degraded") return "Needs attention"
+  if (repoState === "error") return "Status error"
+  if (repoState === "unavailable") return "Unavailable"
+  return clipText(repoState || "Unknown", 24)
+}
+
+function barBadgeText(driftedCount, bakMissing, hasError) {
+  if (bakMissing) return "?"
+  if (hasError) return "!"
+  const n = nonNegativeInt(driftedCount)
+  if (n > 99) return "99+"
+  if (n > 0) return String(n)
+  return ""
 }
 
 function statusSummary(status) {
   if (!status || status.bakMissing) return "bak missing"
-  var repoState = status.repoState || ""
+  const repoState = status.repoState || ""
   if (repoState === "clean") return "clean"
   if (repoState === "drifted") return status.driftedCount > 0 ? ("drifted (" + status.driftedCount + ")") : "drifted"
   if (repoState === "degraded") return "degraded"
@@ -418,7 +859,7 @@ function barLabel(bakMissing, repoState, driftedCount, schedulerStale, vertical)
 function ipcStatusPayload(serviceState) {
   return JSON.stringify({
     state: clipText(serviceState.repoState || "unknown", 24),
-    driftedCount: Math.max(0, Math.round(Number(serviceState.driftedCount) || 0)),
+    driftedCount: nonNegativeInt(serviceState.driftedCount),
     lastSnapshotId: serviceState.lastSnapshot && serviceState.lastSnapshot.id
       ? clipText(serviceState.lastSnapshot.id, 96)
       : "",
