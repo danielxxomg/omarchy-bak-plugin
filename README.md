@@ -23,15 +23,20 @@ No sudo or pkexec is required.
 - Omarchy 4 Quattro shell (`service` + `bar-widget` hosted under the built-in bar)
 - `bak` CLI on `PATH` (v2 contract, `schema_version: 1`)
 
-This repository contains **no compiled binaries** and runs **no shell scripts or installers** on add. Install `bak` separately once published:
+This repository contains **no compiled binaries** and runs **no shell scripts or installers** on add. Install `bak` (`v2.0.0`+) separately:
 
 ```bash
-# Recommended on Arch / Omarchy (once published)
-omarchy pkg aur add bak-cli-bin
+# Recommended on Arch / Omarchy while AUR new-account registrations are closed (2026)
+cargo install bak-cli --locked
 
-# Alternative from crates.io (once published)
-cargo install bak-cli
+# Homebrew (macOS / Linux)
+brew install --cask danielxxomg/bak-cli-tap/bak
+
+# Direct prebuilt archive (verified SHA-256 + SLSA attestations)
+# https://github.com/danielxxomg/bak-cli/releases/latest
 ```
+
+Once Arch Linux reopens AUR registrations, `bak-cli-bin` will also be published there (`omarchy pkg aur add bak-cli-bin`).
 
 ## Install the plugin
 

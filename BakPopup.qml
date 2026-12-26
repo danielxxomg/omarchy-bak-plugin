@@ -181,7 +181,7 @@ PopupCard {
       Text {
         visible: root.bakMissing
         width: parent.width
-        text: "bak CLI was not found on PATH. Install bak-cli-bin (AUR) or bak-cli (crates.io) and click Refresh."
+        text: "bak CLI was not found on PATH. Install bak via cargo install bak-cli --locked or GitHub Releases (v2.0.0+) and click Refresh."
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         color: Commons.Color.urgent
