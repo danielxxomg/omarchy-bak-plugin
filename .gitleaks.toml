@@ -1,0 +1,17 @@
+title = "omarchy-bak-plugin gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic dry-run confirm token placeholders used in isolated test fixtures and unit tests"
+condition = "AND"
+rules = ["generic-api-key"]
+paths = [
+  '''^tests/fixtures/(?:restore|undo)-preview\.json$''',
+  '''^tests/test_model\.mjs$''',
+]
+regexes = [
+  '''^ctok_0123456789abcdef$''',
+  '''^ctok_e5f6a7b8c9d01234$''',
+]
