@@ -10,6 +10,7 @@ rules = ["generic-api-key"]
 paths = [
   '''^tests/fixtures/(?:restore|undo)-preview\.json$''',
   '''^tests/test_model\.mjs$''',
+  '''^tests/qml/tst_views_and_confirm\.qml$''',
 ]
 regexes = [
   '''^ctok_0123456789abcdef$''',
