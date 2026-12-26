@@ -3,8 +3,8 @@
   "ok": true,
   "command": "list",
   "data": {
-    "limit": 20,
-    "next_cursor": "cur_20261225T030000Z_11223344",
+    "limit": 10,
+    "next_cursor": "cur_20261225T010000Z_55667788",
     "snapshots": [
       {
         "id": "snap_20261225T041812Z_a1b2c3d4",
@@ -15,7 +15,8 @@
           "claude",
           "codex",
           "opencode",
-          "gemini"
+          "gemini",
+          "omarchy"
         ],
         "file_count": 284,
         "dedup_bytes": 1642012,
@@ -34,6 +35,36 @@
         ],
         "file_count": 281,
         "dedup_bytes": 1630480,
+        "contains_credentials": false,
+        "contains_rotating_auth": false
+      },
+      {
+        "id": "snap_20261225T021500Z_22334455",
+        "created_at": "2026-12-25T02:15:00Z",
+        "reason": "pre-restore",
+        "label": "safety-before-rollback",
+        "agents": [
+          "claude",
+          "codex",
+          "gemini"
+        ],
+        "file_count": 282,
+        "dedup_bytes": 1635120,
+        "contains_credentials": true,
+        "contains_rotating_auth": true
+      },
+      {
+        "id": "snap_20261225T010000Z_55667788",
+        "created_at": "2026-12-25T01:00:00Z",
+        "reason": "scheduled",
+        "label": null,
+        "agents": [
+          "claude",
+          "opencode",
+          "omarchy"
+        ],
+        "file_count": 276,
+        "dedup_bytes": 1598400,
         "contains_credentials": false,
         "contains_rotating_auth": false
       }

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "ok": false,
+  "command": "restore",
+  "data": null,
+  "warnings": [],
+  "error": {
+    "code": "TOKEN_EXPIRED",
+    "message": "confirmation token expired or does not match preview",
+    "retryable": true,
+    "hint": "re-run --dry-run to obtain a fresh confirm_token"
+  }
+}

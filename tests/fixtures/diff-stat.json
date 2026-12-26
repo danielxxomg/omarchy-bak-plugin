@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "diff",
+  "data": {
+    "from": "snap_20261225T041812Z_a1b2c3d4",
+    "to": "live",
+    "stat_only": true,
+    "max_lines": 80,
+    "truncated": false,
+    "files": [
+      {
+        "path": ".claude/settings.json",
+        "agent": "claude",
+        "status": "modified",
+        "binary": false,
+        "redacted": false,
+        "size_bytes": 412,
+        "sha256_prefix": "a1b2c3d4",
+        "hunk": null,
+        "lines_added": 1,
+        "lines_removed": 1
+      },
+      {
+        "path": ".codex/agents/reviewer.toml",
+        "agent": "codex",
+        "status": "added",
+        "binary": false,
+        "redacted": false,
+        "size_bytes": 128,
+        "sha256_prefix": "2b3c4d5e",
+        "hunk": null,
+        "lines_added": 2,
+        "lines_removed": 0
+      },
+      {
+        "path": ".config/opencode/themes/classic.json",
+        "agent": "opencode",
+        "status": "removed",
+        "binary": false,
+        "redacted": false,
+        "size_bytes": 96,
+        "sha256_prefix": "3c4d5e6f",
+        "hunk": null,
+        "lines_added": 0,
+        "lines_removed": 2
+      },
+      {
+        "path": ".codex/auth.json",
+        "agent": "codex",
+        "status": "skipped_credential",
+        "binary": false,
+        "redacted": true,
+        "size_bytes": null,
+        "sha256_prefix": null,
+        "hunk": null,
+        "lines_added": 0,
+        "lines_removed": 0
+      }
+    ]
+  },
+  "warnings": [],
+  "error": null
+}

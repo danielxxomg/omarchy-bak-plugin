@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "config",
+  "data": {
+    "action": "show",
+    "include_credentials": false,
+    "include_credentials_enabled_at": null,
+    "debounce_seconds": 60,
+    "volatile_debounce_seconds": 900,
+    "symlink_policy": "platform-default",
+    "key": null,
+    "value": null
+  },
+  "warnings": [],
+  "error": null
+}

@@ -2,8 +2,15 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WITH_SKILL_VALIDATORS=0
+if [[ "${1:-}" == "--with-skill-validators" ]]; then
+  WITH_SKILL_VALIDATORS=1
+elif [[ $# -gt 0 ]]; then
+  echo "Usage: $0 [--with-skill-validators]" >&2
+  exit 2
+fi
 
-echo "[1/4] Checking forbidden files and symlinks..."
+echo "[1/6] Checking forbidden files, symlinks, and binaries..."
 FORBIDDEN=(AGENTS.md CLAUDE.md HANDOFF.md .claude .codex .agents .opencode)
 for name in "${FORBIDDEN[@]}"; do
   if [[ -e "$ROOT/$name" || -L "$ROOT/$name" ]]; then
@@ -15,15 +22,56 @@ if find "$ROOT" -path "$ROOT/.git" -prune -o -type l -print | grep -q .; then
   echo "FAIL: symlink found in plugin tree" >&2
   exit 1
 fi
-echo "PASS: no forbidden artifacts or symlinks"
-
-echo "[2/4] Validating manifest.json required fields..."
 python3 - "$ROOT" <<'PY'
-import json
 import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
+BIN_MAGICS = (
+    b"\x7fELF",
+    b"\xfe\xed\xfa\xce",
+    b"\xfe\xed\xfa\xcf",
+    b"\xcf\xfa\xed\xfe",
+    b"\xce\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+    b"MZ",
+)
+for path in root.rglob("*"):
+    if ".git" in path.parts or not path.is_file():
+        continue
+    if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"}:
+        continue
+    head = path.read_bytes()[:4]
+    for magic in BIN_MAGICS:
+        assert not head.startswith(magic), f"binary executable detected: {path.relative_to(root)}"
+print("PASS: no forbidden artifacts, symlinks, or native binaries")
+PY
+
+echo "[2/6] Validating shell syntax, Python stub syntax, manifest.json, and JSON fixtures..."
+bash -n "$ROOT/tests/run"
+python3 - "$ROOT" <<'PY'
+import json
+import os
+import py_compile
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(sys.argv[1])
+
+fd, compiled = tempfile.mkstemp(suffix=".pyc")
+os.close(fd)
+try:
+    py_compile.compile(str(root / "tests" / "bak-stub"), cfile=compiled, doraise=True)
+finally:
+    if os.path.exists(compiled):
+        os.unlink(compiled)
+
+fixtures = sorted((root / "tests" / "fixtures").glob("*.json"))
+assert fixtures, "no JSON fixtures found in tests/fixtures/"
+for fp in fixtures:
+    json.loads(fp.read_text(encoding="utf-8"))
+
 manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 required = ("schemaVersion", "id", "name", "version", "author", "description", "kinds", "entryPoints")
 missing = [k for k in required if k not in manifest or manifest[k] in ("", None, [], {})]
@@ -35,41 +83,210 @@ assert manifest["barWidget"]["defaultSection"] == "right"
 for key, rel in manifest["entryPoints"].items():
     target = root / rel
     assert target.is_file() and not target.is_symlink(), f"invalid entryPoint {key}: {rel}"
+
+schema_items = manifest.get("barWidget", {}).get("schema") or []
+assert isinstance(schema_items, list) and schema_items, "barWidget.schema must be a non-empty list"
+by_key = {item["key"]: item for item in schema_items if isinstance(item, dict) and "key" in item}
+assert {"pollIntervalSeconds", "recentLimit", "barDisplay"} <= set(by_key), f"missing schema keys: {sorted(by_key)}"
+assert by_key["pollIntervalSeconds"].get("min") == 15 and by_key["pollIntervalSeconds"].get("max") == 3600
+assert by_key["recentLimit"].get("min") == 1 and by_key["recentLimit"].get("max") == 50
+assert by_key["barDisplay"].get("options") == ["compact", "label"]
+
 readme = (root / "README.md").read_text(encoding="utf-8")
 assert "No sudo or pkexec is required." in readme, "missing required exclusion phrase in README.md"
 assert "omarchy plugin add" in readme and "omarchy plugin remove" in readme
 assert (root / "LICENSE").is_file()
-assert (root / "preview.gif").is_file()
-print("PASS: manifest, README, LICENSE, preview.gif checks")
+previews = [
+    root / f"preview.{ext}"
+    for ext in ("png", "jpg", "jpeg", "webp", "avif", "gif")
+    if (root / f"preview.{ext}").is_file()
+]
+assert previews, "missing root preview image (preview.png/.jpg/.webp/.avif/.gif)"
+print(f"PASS: syntax, manifest, {len(fixtures)} fixtures, README, LICENSE, preview checks")
 PY
 
-echo "[3/4] Running BakModel.js + fictional bak-stub contract tests..."
+echo "[3/6] Running BakModel.js + bak-stub contract tests..."
 node "$ROOT/tests/test_model.mjs"
 
-echo "[4/4] Running static QML hygiene checks..."
+echo "[4/6] Running static security and Qt 6.12 QML hygiene checks..."
 python3 - "$ROOT" <<'PY'
 import re
 import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
-for qml in sorted(root.glob("*.qml")):
-    text = qml.read_text(encoding="utf-8")
-    assert "ShellRoot" not in text, f"{qml.name}: must not declare ShellRoot"
-    assert not re.search(r'\bColor\.', re.sub(r'Commons\.Color\.', '', text)), f"{qml.name}: unqualified Color.* found"
-    assert not re.search(r'["\'](?:ba)?sh["\']\s*,\s*["\']-c["\']', text), f"{qml.name}: shell -c forbidden"
-    assert not re.search(r'\b(?:eval|Function|XMLHttpRequest|WebSocket|createQmlObject)\b', text), f"{qml.name}: forbidden dynamic/network API"
-service_text = (root / "Service.qml").read_text(encoding="utf-8")
-ipc_block = service_text.split("ShellIpc", 1)[1].split("Process", 1)[0]
-assert "setIncludeCredentials" not in ipc_block, "setIncludeCredentials must not be exposed via IPC"
+
+
+def strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"(?<!:)//[^\n]*", "", text)
+    return text
+
+
+def extract_block(text: str, start_brace: int) -> str:
+    depth = 0
+    in_str = None
+    i = start_brace
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+        else:
+            if ch in ('"', "'"):
+                in_str = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[start_brace : i + 1]
+        i += 1
+    raise AssertionError("unbalanced braces while scanning QML block")
+
+
+def enclosing_block_for_match(text: str, pos: int) -> str:
+    depth = 0
+    open_idx = -1
+    for i in range(pos, -1, -1):
+        if text[i] == "}":
+            depth += 1
+        elif text[i] == "{":
+            if depth == 0:
+                open_idx = i
+                break
+            depth -= 1
+    assert open_idx >= 0, "could not locate enclosing QML block"
+    return extract_block(text, open_idx)
+
+
+qml_files = sorted(
+    p for p in root.rglob("*.qml")
+    if ".git" not in p.parts
+)
+assert qml_files, "no QML files found"
+
+for qml in qml_files:
+    rel = qml.relative_to(root)
+    raw = qml.read_text(encoding="utf-8")
+    code = strip_comments(raw)
+    assert "ShellRoot" not in code, f"{rel}: must not declare ShellRoot"
+    assert not re.search(r"\bColor\.", re.sub(r"Commons\.Color\.", "", code)), (
+        f"{rel}: unqualified Color.* found"
+    )
+    if re.search(r"\bCommons\.(?:Color|I18n)\b", code):
+        assert re.search(r"\bimport\s+qs\.Commons\s+as\s+Commons\b", code), (
+            f"{rel}: uses Commons.* without `import qs.Commons as Commons`"
+        )
+    assert not re.search(r'["\'](?:ba)?sh["\']\s*,\s*["\']-c["\']', code), (
+        f"{rel}: shell -c forbidden"
+    )
+    assert not re.search(r"\b(?:sudo|pkexec|doas)\b", code), (
+        f"{rel}: privilege escalation command forbidden"
+    )
+    assert not re.search(
+        r"\b(?:eval|Function|XMLHttpRequest|WebSocket|createQmlObject)\b", code
+    ), f"{rel}: forbidden dynamic/network API"
+    assert not re.search(r"\bToolTip\.(?:text|show)\b", code), (
+        f"{rel}: attached ToolTip.text/show forbidden"
+    )
+    assert not re.search(r"\bText\.(?:RichText|StyledText|AutoText)\b", code), (
+        f"{rel}: non-PlainText Text format forbidden"
+    )
+
+# Qt 6.12 rule: Connections must live inside bodyCol in BakPopup.qml.
+popup_code = strip_comments((root / "BakPopup.qml").read_text(encoding="utf-8"))
+body_match = re.search(r"\bid\s*:\s*bodyCol\b", popup_code)
+assert body_match, "BakPopup.qml: missing `id: bodyCol`"
+body_block = enclosing_block_for_match(popup_code, body_match.start())
+conn_matches = list(re.finditer(r"\bConnections\s*\{", popup_code))
+assert conn_matches, "BakPopup.qml: expected Connections block inside bodyCol"
+body_start = popup_code.index(body_block)
+body_end = body_start + len(body_block)
+for cm in conn_matches:
+    assert body_start <= cm.start() < body_end, (
+        "BakPopup.qml: Connections must stay inside bodyCol for Qt 6.12 PopupCard compatibility"
+    )
+
+# Qt 6.12 rule: BarWidget.qml Loader.setSource passes anchorItem and bar.
+bar_code = strip_comments((root / "BarWidget.qml").read_text(encoding="utf-8"))
+set_src = re.search(r"\bsetSource\s*\(", bar_code)
+assert set_src, "BarWidget.qml: expected Loader.setSource(...) for BakPopup.qml"
+call_slice = bar_code[set_src.start() : set_src.start() + 400]
+assert "anchorItem" in call_slice and "bar" in call_slice, (
+    "BarWidget.qml: setSource() must pass anchorItem and bar initial properties"
+)
+
+# Exact ShellIpc method allowlist in Service.qml.
+service_code = strip_comments((root / "Service.qml").read_text(encoding="utf-8"))
+ipc_matches = list(re.finditer(r"\bShellIpc\s*\{", service_code))
+assert len(ipc_matches) == 1, f"Service.qml: expected exactly 1 ShellIpc block, found {len(ipc_matches)}"
+ipc_block = extract_block(service_code, service_code.index("{", ipc_matches[0].start()))
+ipc_funcs = set(re.findall(r"\bfunction\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", ipc_block))
+expected_ipc = {"refresh", "snapNow", "status"}
+assert ipc_funcs == expected_ipc, (
+    f"Service.qml: ShellIpc functions {sorted(ipc_funcs)} != expected {sorted(expected_ipc)}"
+)
+
+# Forbid deprecated/excluded MCP export/import surfaces across repo text files.
 for path in root.rglob("*"):
-    if ".git" in path.parts or not path.is_file() or path.suffix.lower() not in {".md", ".qml", ".js", ".json", ".py", ".sh", ""}:
+    if ".git" in path.parts or not path.is_file():
+        continue
+    if path.suffix.lower() not in {".md", ".qml", ".js", ".json", ".py", ".sh", ""}:
         continue
     if path.name == "run":
         continue
     txt = path.read_text(encoding="utf-8", errors="ignore")
-    assert "bak_export" not in txt and "bak_import" not in txt, f"{path.name}: forbidden MCP surface referenced"
-print("PASS: QML hygiene checks")
+    assert "bak_export" not in txt and "bak_import" not in txt, (
+        f"{path.relative_to(root)}: forbidden MCP surface referenced"
+    )
+
+print(f"PASS: static security and Qt 6.12 QML hygiene checks ({len(qml_files)} QML files)")
 PY
+
+echo "[5/6] Checking Qt 6 qmllint (if installed with Omarchy shell)..."
+QMLLINT="/usr/lib/qt6/bin/qmllint"
+OMARCHY_SHELL="/usr/share/omarchy/shell"
+if [[ -x "$QMLLINT" && -d "$OMARCHY_SHELL" ]]; then
+  TMP_QS="$(mktemp -d)"
+  trap 'rm -rf "$TMP_QS"' EXIT
+  ln -s "$OMARCHY_SHELL" "$TMP_QS/qs"
+  mapfile -t QML_FILES < <(find "$ROOT" -path "$ROOT/.git" -prune -o -name '*.qml' -print | sort)
+  "$QMLLINT" -I "$TMP_QS" -I "$ROOT" --unqualified disable --missing-property disable "${QML_FILES[@]}"
+  rm -rf "$TMP_QS"
+  trap - EXIT
+  echo "PASS: Qt 6 qmllint (${#QML_FILES[@]} files)"
+else
+  echo "SKIP: Qt 6 qmllint or Omarchy shell not present"
+fi
+
+if [[ "$WITH_SKILL_VALIDATORS" -eq 1 ]]; then
+  echo "[6/6] Running Omarchy plugin skill validators..."
+  VALIDATOR=""
+  PLAIN_CHECK=""
+  for base in "$HOME/.gemini/config/skills/omarchy-plugin-test/scripts" "$HOME/.gemini/antigravity-cli/skills/omarchy-plugin-test/scripts"; do
+    if [[ -z "$VALIDATOR" && -f "$base/validate_plugin.py" ]]; then
+      VALIDATOR="$base/validate_plugin.py"
+    fi
+    if [[ -z "$PLAIN_CHECK" && -f "$base/check_plain_text.py" ]]; then
+      PLAIN_CHECK="$base/check_plain_text.py"
+    fi
+  done
+  if [[ -n "$VALIDATOR" ]]; then
+    python3 "$VALIDATOR" --security "$ROOT"
+  else
+    echo "SKIP: validate_plugin.py not found"
+  fi
+  if [[ -n "$PLAIN_CHECK" ]]; then
+    python3 "$PLAIN_CHECK" "$ROOT"
+  else
+    echo "SKIP: check_plain_text.py not found"
+  fi
+else
+  echo "[6/6] SKIP: optional skill validators (pass --with-skill-validators to enable)"
+fi
 
 echo "ALL CHECKS PASSED"

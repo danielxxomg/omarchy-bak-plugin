@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "schedule",
+  "data": {
+    "action": "status",
+    "profile": "default",
+    "backend": "systemd-user",
+    "installed": true,
+    "enabled": true,
+    "interval_seconds": 900
+  },
+  "warnings": [],
+  "error": null
+}

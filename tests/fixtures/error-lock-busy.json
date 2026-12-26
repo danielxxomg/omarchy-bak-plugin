@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "ok": false,
+  "command": "snap",
+  "data": null,
+  "warnings": [],
+  "error": {
+    "code": "LOCK_BUSY",
+    "message": "snapshot store write lock is held by another process",
+    "retryable": true,
+    "hint": "retry after the active snapshot operation completes"
+  }
+}

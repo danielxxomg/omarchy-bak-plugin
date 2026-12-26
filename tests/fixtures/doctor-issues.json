@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "doctor",
+  "data": {
+    "healthy": false,
+    "checks": [
+      {
+        "id": "store-permissions",
+        "status": "fail",
+        "message": "snapshot store directory permissions are 0755 instead of 0700",
+        "hint": "run chmod 0700 on the bak v2 store directory"
+      },
+      {
+        "id": "scheduler-heartbeat",
+        "status": "warn",
+        "message": "systemd-user timer has not recorded a snapshot in 36h",
+        "hint": "verify the timer is active with bak schedule status"
+      },
+      {
+        "id": "legacy-v1-config",
+        "status": "warn",
+        "message": "legacy bak v1 config detected and left untouched in read-only mode",
+        "hint": "v2 reads bak/v2/config.toml exclusively and never migrates v1 files"
+      },
+      {
+        "id": "broken-symlinks",
+        "status": "warn",
+        "message": "2 broken skill symlinks detected during metadata scan",
+        "hint": "remove or repair the dangling links listed below"
+      },
+      {
+        "id": "credential-policy",
+        "status": "pass",
+        "message": "include_credentials is false by default",
+        "hint": null
+      }
+    ],
+    "v1_detected_read_only": true,
+    "omarchy_exclusions": {
+      "detected": true,
+      "skipped_symlink_count": 11,
+      "account_store_excluded": true,
+      "rules": [
+        "/usr/share/omarchy/default/agents/skills/*",
+        ".local/state/omarchy/agent-accounts/**",
+        ".local/state/omarchy/agents/accounts/**",
+        ".config/omarchy/credentials/**"
+      ]
+    },
+    "broken_symlinks": [
+      {
+        "path": ".cursor/skills/missing-example",
+        "agent": "cursor",
+        "reason": "symlink target does not exist"
+      },
+      {
+        "path": ".claude/skills/stale-demo-link",
+        "agent": "claude",
+        "reason": "symlink target does not exist"
+      }
+    ],
+    "include_credentials": false,
+    "include_credentials_enabled_at": null
+  },
+  "warnings": [
+    "store directory permissions are broader than 0700",
+    "2 broken symlinks detected"
+  ],
+  "error": null
+}

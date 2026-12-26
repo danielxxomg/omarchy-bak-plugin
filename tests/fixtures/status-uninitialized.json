@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "status",
+  "data": {
+    "state": "uninitialized",
+    "tracked_agents": [
+      "claude",
+      "codex",
+      "gemini",
+      "opencode",
+      "omarchy"
+    ],
+    "drifted_count": 0,
+    "last_snapshot": null,
+    "scheduler": {
+      "installed": false,
+      "backend": "systemd-user",
+      "interval_seconds": null,
+      "last_run_at": null,
+      "stale": false
+    },
+    "security": {
+      "include_credentials": false,
+      "include_credentials_enabled_at": null,
+      "store_mode": "unknown"
+    }
+  },
+  "warnings": [
+    "snapshot store is not initialized yet"
+  ],
+  "error": null
+}

@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "list",
+  "data": {
+    "limit": 10,
+    "next_cursor": null,
+    "snapshots": [
+      {
+        "id": "snap_20261224T210000Z_66778899",
+        "created_at": "2026-12-24T21:00:00Z",
+        "reason": "pre-export",
+        "label": "pre-archive-bundle",
+        "agents": [
+          "claude",
+          "codex",
+          "gemini",
+          "opencode"
+        ],
+        "file_count": 272,
+        "dedup_bytes": 1564220,
+        "contains_credentials": false,
+        "contains_rotating_auth": false
+      },
+      {
+        "id": "snap_20261224T120000Z_deadbeef",
+        "created_at": "2026-12-24T12:00:00Z",
+        "reason": "manual",
+        "label": "initial-baseline",
+        "agents": [
+          "claude",
+          "codex"
+        ],
+        "file_count": 260,
+        "dedup_bytes": 1482000,
+        "contains_credentials": false,
+        "contains_rotating_auth": false
+      }
+    ]
+  },
+  "warnings": [],
+  "error": null
+}

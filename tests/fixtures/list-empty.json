@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "list",
+  "data": {
+    "limit": 10,
+    "next_cursor": null,
+    "snapshots": []
+  },
+  "warnings": [],
+  "error": null
+}

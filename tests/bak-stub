@@ -1,60 +1,933 @@
 #!/usr/bin/env python3
-"""Fictional `bak` CLI stub for self-contained plugin contract tests."""
+"""Deterministic fictional `bak 2.0.0` CLI stub for plugin tests and demos.
 
+Controlled via environment variables:
+  BAK_STUB_SCENARIO:
+    default | drifted | clean | creds-on | stale | uninitialized | degraded |
+    doctor-issues | lock-busy | token-expired | slow | error
+  BAK_STUB_STATE_FILE:
+    Optional path to a JSON file that persists mutations across invocations
+    (snap, restore, undo, config set, schedule install/remove).
+"""
+
+from __future__ import annotations
+
+import copy
 import json
+import os
+import re
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+INTERVAL_MAP = {
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+}
+SYMLINK_POLICIES = {
+    "platform-default",
+    "preserve-relative",
+    "copy-content",
+    "skip",
+}
+CONFIRM_TOKEN_RE = re.compile(r"^ctok_[0-9a-f]{16}$")
+MAX_DEBOUNCE_SECONDS = 86400
+REDACTED_MARKER = "[REDACTED: credential file]"
+HOOK_SNIPPETS = [
+    {
+        "agent": "claude",
+        "target_path": ".claude/settings.json",
+        "snippet": (
+            '{"hooks":{"PreToolUse":[{"matcher":"Write|Edit|MultiEdit|Bash",'
+            '"hooks":[{"type":"command","command":"bak hook pre-edit --agent claude"}]}]}}'
+        ),
+    },
+    {
+        "agent": "opencode",
+        "target_path": ".config/opencode/opencode.json",
+        "snippet": (
+            '{"plugin":"bak-hook","event":"tool.execute.before",'
+            '"command":"bak hook pre-edit --agent opencode"}'
+        ),
+    },
+    {
+        "agent": "codex",
+        "target_path": ".codex/hooks.json",
+        "snippet": (
+            '{"hooks":{"PreToolUse":[{"matcher":"apply_patch|shell",'
+            '"hooks":[{"type":"command","command":"bak hook pre-edit --agent codex"}]}]}}'
+        ),
+    },
+    {
+        "agent": "gemini",
+        "target_path": ".gemini/settings.json",
+        "snippet": (
+            '{"hooks":{"BeforeTool":[{"matcher":"write_file|replace|run_shell_command",'
+            '"hooks":[{"type":"command","command":"bak hook pre-edit --agent gemini"}]}]}}'
+        ),
+    },
+]
+KNOWN_COMMANDS = {
+    "status",
+    "snap",
+    "list",
+    "diff",
+    "restore",
+    "undo",
+    "doctor",
+    "config",
+    "schedule",
+    "hook",
+}
 
 
-def emit(name: str, exit_code: int = 0) -> int:
-    sys.stdout.write((FIXTURES / name).read_text(encoding="utf-8"))
+def load_fixture(name: str) -> dict[str, Any]:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def emit_json(payload: dict[str, Any], exit_code: int = 0) -> int:
+    sys.stdout.write(json.dumps(payload, indent=2) + "\n")
     return exit_code
 
 
-def main(argv: list[str]) -> int:
-    if not argv or "--json" not in argv:
-        sys.stderr.write("stub requires --json\n")
-        return 2
-    cmd = argv[0]
-    if cmd == "status":
-        return emit("status.json")
-    if cmd == "list":
-        return emit("list.json")
-    if cmd == "snap":
-        return emit("snap.json")
-    if cmd == "diff":
-        return emit("diff.json")
-    if cmd == "doctor":
-        return emit("doctor.json")
-    if cmd == "restore":
-        if "--dry-run" in argv:
-            return emit("restore-preview.json")
-        if "--confirm-token" in argv:
-            return emit("restore.json")
-        return emit("envelope.json", 3)
-    if cmd == "undo":
-        if "--dry-run" in argv:
-            data = json.loads((FIXTURES / "restore-preview.json").read_text(encoding="utf-8"))
-            data["command"] = "undo"
-            sys.stdout.write(json.dumps(data, indent=2) + "\n")
-            return 0
-        if "--confirm-token" in argv:
-            return emit("undo.json")
-        return emit("envelope.json", 3)
-    if cmd == "config" and len(argv) >= 4 and argv[1] == "set" and argv[2] == "include_credentials":
-        enabled = argv[3] == "true"
-        sys.stdout.write(json.dumps({
+def emit_error(
+    command: str,
+    code: str,
+    message: str,
+    exit_code: int,
+    retryable: bool = False,
+    hint: str | None = None,
+) -> int:
+    return emit_json(
+        {
+            "schema_version": 1,
+            "ok": False,
+            "command": command,
+            "data": None,
+            "warnings": [],
+            "error": {
+                "code": code,
+                "message": message,
+                "retryable": retryable,
+                "hint": hint,
+            },
+        },
+        exit_code,
+    )
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def make_initial_state(scenario: str) -> dict[str, Any]:
+    if scenario == "clean":
+        status = load_fixture("status.json")
+        status["data"]["state"] = "clean"
+        status["data"]["drifted_count"] = 0
+    elif scenario == "creds-on":
+        status = load_fixture("status-creds-on.json")
+    elif scenario == "stale":
+        status = load_fixture("status-stale.json")
+    elif scenario == "uninitialized":
+        status = load_fixture("status-uninitialized.json")
+    elif scenario == "degraded":
+        status = load_fixture("status-degraded.json")
+    else:
+        status = load_fixture("status.json")
+
+    config = load_fixture("config.json")["data"]
+    if scenario == "creds-on":
+        config["include_credentials"] = True
+        config["include_credentials_enabled_at"] = "2026-12-25T04:10:00Z"
+
+    schedule = load_fixture("schedule.json")["data"]
+    if scenario == "uninitialized":
+        schedule["installed"] = False
+        schedule["enabled"] = False
+        schedule["interval_seconds"] = None
+
+    if scenario == "uninitialized":
+        snapshots: list[dict[str, Any]] = []
+    else:
+        snapshots = (
+            load_fixture("list.json")["data"]["snapshots"]
+            + load_fixture("list-page2.json")["data"]["snapshots"]
+        )
+
+    return {
+        "scenario": scenario,
+        "seq": 1,
+        "status": status["data"],
+        "status_warnings": list(status.get("warnings", [])),
+        "config": config,
+        "schedule": schedule,
+        "snapshots": snapshots,
+        "pending_tokens": {},
+        "last_pre_restore_id": (
+            "snap_20261225T042100Z_9f8e7d6c" if scenario != "uninitialized" else None
+        ),
+    }
+
+
+def load_state(state_file: str | None, scenario: str) -> dict[str, Any]:
+    if not state_file:
+        return make_initial_state(scenario)
+    path = Path(state_file)
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))
+    state = make_initial_state(scenario)
+    save_state(state_file, state)
+    return state
+
+
+def save_state(state_file: str | None, state: dict[str, Any]) -> None:
+    if not state_file:
+        return
+    path = Path(state_file)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def parse_flag_value(args: list[str], flag: str) -> tuple[str | None, list[str], str | None]:
+    out: list[str] = []
+    value: str | None = None
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == flag:
+            if i + 1 >= len(args):
+                return None, out, f"missing value for {flag}"
+            value = args[i + 1]
+            i += 2
+            continue
+        if tok.startswith(flag + "="):
+            value = tok.split("=", 1)[1]
+            i += 1
+            continue
+        out.append(tok)
+        i += 1
+    return value, out, None
+
+
+def parse_multi_flag(args: list[str], flag: str) -> tuple[list[str], list[str], str | None]:
+    values: list[str] = []
+    out: list[str] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == flag:
+            if i + 1 >= len(args):
+                return values, out, f"missing value for {flag}"
+            values.append(args[i + 1])
+            i += 2
+            continue
+        if tok.startswith(flag + "="):
+            values.append(tok.split("=", 1)[1])
+            i += 1
+            continue
+        out.append(tok)
+        i += 1
+    return values, out, None
+
+
+def next_snap_id(state: dict[str, Any]) -> str:
+    seq = int(state.get("seq", 1))
+    state["seq"] = seq + 1
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"snap_{stamp}_{seq:08x}"
+
+
+def handle_status(state: dict[str, Any], scenario: str) -> int:
+    if scenario == "error":
+        return emit_error(
+            "status",
+            "IO_ERROR",
+            "simulated status read failure",
+            1,
+            retryable=True,
+            hint="retry after resolving the simulated error scenario",
+        )
+    if scenario == "uninitialized":
+        return emit_json(load_fixture("status-uninitialized.json"))
+    data = copy.deepcopy(state["status"])
+    data["security"]["include_credentials"] = state["config"]["include_credentials"]
+    data["security"]["include_credentials_enabled_at"] = state["config"][
+        "include_credentials_enabled_at"
+    ]
+    data["scheduler"]["installed"] = state["schedule"]["installed"]
+    data["scheduler"]["backend"] = state["schedule"]["backend"]
+    data["scheduler"]["interval_seconds"] = state["schedule"]["interval_seconds"]
+    return emit_json(
+        {
+            "schema_version": 1,
+            "ok": True,
+            "command": "status",
+            "data": data,
+            "warnings": state.get("status_warnings", []),
+            "error": None,
+        }
+    )
+
+
+def handle_list(args: list[str], state: dict[str, Any], scenario: str, stateful: bool) -> int:
+    if scenario == "error":
+        return emit_error("list", "IO_ERROR", "simulated list read failure", 1, retryable=True)
+    limit_str, args, err = parse_flag_value(args, "--limit")
+    if err:
+        return emit_error("list", "VALIDATION_ERROR", err, 2)
+    cursor, args, err = parse_flag_value(args, "--cursor")
+    if err:
+        return emit_error("list", "VALIDATION_ERROR", err, 2)
+    agent, args, err = parse_flag_value(args, "--agent")
+    if err:
+        return emit_error("list", "VALIDATION_ERROR", err, 2)
+    if args:
+        return emit_error("list", "VALIDATION_ERROR", f"unexpected argument: {args[0]}", 2)
+
+    limit = 20
+    if limit_str is not None:
+        try:
+            limit = int(limit_str)
+        except ValueError:
+            return emit_error("list", "VALIDATION_ERROR", "limit must be an integer", 2)
+        if limit < 1 or limit > 200:
+            return emit_error("list", "VALIDATION_ERROR", "limit must be between 1 and 200", 2)
+
+    if not stateful:
+        if scenario == "uninitialized":
+            return emit_json(load_fixture("list-empty.json"))
+        if cursor:
+            return emit_json(load_fixture("list-page2.json"))
+        if agent:
+            base = load_fixture("list-filtered.json")
+            base["data"]["snapshots"] = [
+                s for s in base["data"]["snapshots"] if agent in s.get("agents", [])
+            ]
+            base["data"]["limit"] = limit
+            return emit_json(base)
+        base = load_fixture("list.json")
+        base["data"]["limit"] = limit
+        return emit_json(base)
+
+    items = list(state["snapshots"])
+    if agent:
+        items = [s for s in items if agent in s.get("agents", [])]
+    start = 0
+    if cursor:
+        target = cursor.replace("cur_", "snap_", 1)
+        idx = next((i for i, s in enumerate(items) if s["id"] == target), -1)
+        start = idx + 1 if idx >= 0 else len(items)
+    page = items[start : start + limit]
+    next_cursor = None
+    if start + limit < len(items) and page:
+        next_cursor = page[-1]["id"].replace("snap_", "cur_", 1)
+    return emit_json(
+        {
+            "schema_version": 1,
+            "ok": True,
+            "command": "list",
+            "data": {
+                "limit": limit,
+                "next_cursor": next_cursor,
+                "snapshots": page,
+            },
+            "warnings": [],
+            "error": None,
+        }
+    )
+
+
+def handle_snap(args: list[str], state: dict[str, Any], state_file: str | None, scenario: str) -> int:
+    if scenario == "lock-busy":
+        return emit_json(load_fixture("error-lock-busy.json"), 1)
+    if scenario == "error":
+        return emit_error("snap", "IO_ERROR", "simulated snapshot failure", 1, retryable=True)
+
+    label, args, err = parse_flag_value(args, "--label")
+    if err:
+        return emit_error("snap", "VALIDATION_ERROR", err, 2)
+    reason, args, err = parse_flag_value(args, "--reason")
+    if err:
+        return emit_error("snap", "VALIDATION_ERROR", err, 2)
+    if_changed = "--if-changed" in args
+    args = [tok for tok in args if tok != "--if-changed"]
+    if args:
+        return emit_error("snap", "VALIDATION_ERROR", f"unexpected argument: {args[0]}", 2)
+
+    valid_reasons = {"manual", "scheduled", "hook", "pre-restore", "pre-export"}
+    eff_reason = reason or "manual"
+    if eff_reason not in valid_reasons:
+        return emit_error("snap", "VALIDATION_ERROR", f"invalid reason: {eff_reason}", 2)
+    if label is not None and not (1 <= len(label.strip()) <= 128):
+        return emit_error("snap", "VALIDATION_ERROR", "label must be 1..128 characters", 2)
+
+    if not state_file:
+        if scenario == "clean" and if_changed:
+            return emit_json(load_fixture("snap-noop.json"))
+        payload = load_fixture("snap.json")
+        payload["data"]["reason"] = eff_reason
+        if scenario == "creds-on":
+            payload["data"]["contains_credentials"] = True
+        return emit_json(payload)
+
+    drifted = int(state["status"].get("drifted_count", 0))
+    has_existing = bool(state["snapshots"])
+    if if_changed and has_existing and drifted == 0:
+        latest_id = state["snapshots"][0]["id"]
+        return emit_json(
+            {
+                "schema_version": 1,
+                "ok": True,
+                "command": "snap",
+                "data": {
+                    "created": False,
+                    "reason": eff_reason,
+                    "snapshot_id": latest_id,
+                    "contains_credentials": False,
+                    "skipped_count": 9,
+                    "dedup_bytes": 0,
+                },
+                "warnings": ["no changes detected since latest snapshot"],
+                "error": None,
+            }
+        )
+
+    snap_id = next_snap_id(state)
+    contains_creds = bool(state["config"]["include_credentials"])
+    agents = list(state["status"].get("tracked_agents", ["claude", "codex"]))
+    created_at = utc_now_iso()
+    dedup_bytes = 12840 if has_existing else 1642012
+    file_count = 284 if has_existing else 284
+    state["snapshots"].insert(
+        0,
+        {
+            "id": snap_id,
+            "created_at": created_at,
+            "reason": eff_reason,
+            "label": label.strip() if label else None,
+            "agents": agents,
+            "file_count": file_count,
+            "dedup_bytes": 1642012,
+            "contains_credentials": contains_creds,
+            "contains_rotating_auth": False,
+        },
+    )
+    state["status"]["state"] = "clean"
+    state["status"]["drifted_count"] = 0
+    state["status"]["last_snapshot"] = {
+        "id": snap_id,
+        "created_at": created_at,
+        "reason": eff_reason,
+        "file_count": file_count,
+        "dedup_bytes": 1642012,
+        "contains_credentials": contains_creds,
+    }
+    state["status_warnings"] = (
+        ["include_credentials is enabled for local snapshots"] if contains_creds else []
+    )
+    save_state(state_file, state)
+    return emit_json(
+        {
+            "schema_version": 1,
+            "ok": True,
+            "command": "snap",
+            "data": {
+                "created": True,
+                "reason": eff_reason,
+                "snapshot_id": snap_id,
+                "contains_credentials": contains_creds,
+                "skipped_count": 9,
+                "dedup_bytes": dedup_bytes,
+            },
+            "warnings": [],
+            "error": None,
+        }
+    )
+
+
+def handle_diff(args: list[str], state: dict[str, Any], scenario: str, stateful: bool) -> int:
+    if scenario == "error":
+        return emit_error("diff", "IO_ERROR", "simulated diff failure", 1, retryable=True)
+    if "--show-secrets" in args:
+        return emit_error(
+            "diff",
+            "CREDENTIAL_POLICY_BLOCKED",
+            "--show-secrets is not permitted in --json mode",
+            4,
+            hint="run bak diff --show-secrets directly in an interactive terminal",
+        )
+    stat_only = "--stat" in args
+    args = [tok for tok in args if tok != "--stat"]
+    path_filter, args, err = parse_flag_value(args, "--path")
+    if err:
+        return emit_error("diff", "VALIDATION_ERROR", err, 2)
+    max_lines_str, args, err = parse_flag_value(args, "--max-lines")
+    if err:
+        return emit_error("diff", "VALIDATION_ERROR", err, 2)
+    if len(args) > 2:
+        return emit_error("diff", "VALIDATION_ERROR", "too many positional arguments for diff", 2)
+
+    max_lines = 80
+    if max_lines_str is not None:
+        try:
+            max_lines = int(max_lines_str)
+        except ValueError:
+            return emit_error("diff", "VALIDATION_ERROR", "max-lines must be an integer", 2)
+        if max_lines < 1 or max_lines > 200:
+            return emit_error("diff", "VALIDATION_ERROR", "max-lines must be between 1 and 200", 2)
+
+    from_ref = args[0] if len(args) >= 1 else None
+    to_ref = args[1] if len(args) >= 2 else "live"
+
+    if scenario == "uninitialized" or (stateful and state["status"]["state"] == "clean" and from_ref is None):
+        payload = load_fixture("diff-empty.json")
+        if scenario == "uninitialized":
+            payload["data"]["from"] = None
+        payload["data"]["stat_only"] = stat_only
+        payload["data"]["max_lines"] = max_lines
+        return emit_json(payload)
+
+    if scenario == "clean" and from_ref is None:
+        payload = load_fixture("diff-empty.json")
+        payload["data"]["stat_only"] = stat_only
+        payload["data"]["max_lines"] = max_lines
+        return emit_json(payload)
+
+    payload = load_fixture("diff-stat.json" if stat_only else "diff.json")
+    if from_ref is not None:
+        payload["data"]["from"] = from_ref
+    payload["data"]["to"] = to_ref
+    payload["data"]["max_lines"] = max_lines
+    if path_filter:
+        payload["data"]["files"] = [
+            f for f in payload["data"]["files"] if f["path"] == path_filter
+        ]
+    return emit_json(payload)
+
+
+def handle_restore_or_undo(
+    command: str,
+    args: list[str],
+    state: dict[str, Any],
+    state_file: str | None,
+    scenario: str,
+) -> int:
+    if scenario == "uninitialized":
+        return emit_error(
+            command,
+            "ENV_MISSING",
+            "snapshot store is missing or has no snapshots",
+            5,
+            hint="run bak snap to create an initial snapshot first",
+        )
+    dry_run = "--dry-run" in args
+    args = [tok for tok in args if tok != "--dry-run"]
+    confirm_token, args, err = parse_flag_value(args, "--confirm-token")
+    if err:
+        return emit_error(command, "VALIDATION_ERROR", err, 2)
+    paths: list[str] = []
+    if command == "restore":
+        paths, args, err = parse_multi_flag(args, "--path")
+        if err:
+            return emit_error(command, "VALIDATION_ERROR", err, 2)
+        if len(args) > 1:
+            return emit_error(command, "VALIDATION_ERROR", f"unexpected argument: {args[1]}", 2)
+        snap_id = args[0] if args else None
+    else:
+        if args:
+            return emit_error(command, "VALIDATION_ERROR", f"unexpected argument: {args[0]}", 2)
+        snap_id = None
+
+    if confirm_token is not None:
+        if scenario == "lock-busy":
+            return emit_json(load_fixture("error-lock-busy.json"), 1)
+        if scenario == "token-expired":
+            payload = load_fixture("error-token-expired.json")
+            payload["command"] = command
+            return emit_json(payload, 3)
+        if scenario == "error":
+            return emit_json(load_fixture("envelope.json"), 3)
+        if not CONFIRM_TOKEN_RE.match(confirm_token):
+            payload = load_fixture("error-token-expired.json")
+            payload["command"] = command
+            return emit_json(payload, 3)
+        if state_file:
+            pending = state.get("pending_tokens", {}).pop(confirm_token, None)
+            if not pending or pending.get("command") != command:
+                payload = load_fixture("error-token-expired.json")
+                payload["command"] = command
+                return emit_json(payload, 3)
+            safety_id = next_snap_id(state)
+            created_at = utc_now_iso()
+            state["snapshots"].insert(
+                0,
+                {
+                    "id": safety_id,
+                    "created_at": created_at,
+                    "reason": "pre-restore",
+                    "label": None,
+                    "agents": list(state["status"].get("tracked_agents", ["claude", "codex"])),
+                    "file_count": 284,
+                    "dedup_bytes": 1642012,
+                    "contains_credentials": False,
+                    "contains_rotating_auth": False,
+                },
+            )
+            state["last_pre_restore_id"] = safety_id
+            state["status"]["state"] = "clean"
+            state["status"]["drifted_count"] = 0
+            save_state(state_file, state)
+            applied = load_fixture("undo.json" if command == "undo" else "restore.json")
+            applied["data"]["target_snapshot_id"] = pending["target_snapshot_id"]
+            applied["data"]["safety_snapshot_id"] = safety_id
+            applied["data"]["files"] = pending["files"]
+            applied["data"]["restored_count"] = sum(
+                1 for f in pending["files"] if f["action"] in {"restore", "delete", "create"}
+            )
+            return emit_json(applied)
+        return emit_json(load_fixture("undo.json" if command == "undo" else "restore.json"))
+
+    if dry_run or confirm_token is None:
+        if scenario == "error":
+            return emit_json(load_fixture("envelope.json"), 3)
+        preview = load_fixture("undo-preview.json" if command == "undo" else "restore-preview.json")
+        if snap_id:
+            preview["data"]["target_snapshot_id"] = snap_id
+        elif command == "undo" and state.get("last_pre_restore_id"):
+            preview["data"]["target_snapshot_id"] = state["last_pre_restore_id"]
+        if paths:
+            filtered = [f for f in preview["data"]["files"] if f["path"] in paths]
+            if not filtered:
+                filtered = [
+                    {
+                        "path": p,
+                        "action": "skip_credential" if "auth" in p else "restore",
+                        "is_credential": "auth" in p,
+                    }
+                    for p in paths
+                ]
+            preview["data"]["files"] = filtered
+            preview["data"]["skipped_credential_count"] = sum(
+                1 for f in filtered if f["is_credential"]
+            )
+        if state_file:
+            tok = f"ctok_{int(state.get('seq', 1)):016x}"
+            state["seq"] = int(state.get("seq", 1)) + 1
+            preview["data"]["confirm_token"] = tok
+            preview["warnings"] = [
+                f"dry-run only: pass --confirm-token {tok} to apply {command}"
+            ]
+            state.setdefault("pending_tokens", {})[tok] = {
+                "command": command,
+                "target_snapshot_id": preview["data"]["target_snapshot_id"],
+                "files": preview["data"]["files"],
+            }
+            save_state(state_file, state)
+        return emit_json(preview)
+
+    return emit_json(load_fixture("envelope.json"), 3)
+
+
+def handle_doctor(state: dict[str, Any], scenario: str) -> int:
+    # Real `bak 2.0.0` doctor ALWAYS exits 0; callers inspect data.healthy.
+    if scenario in {"doctor-issues", "stale", "degraded"}:
+        return emit_json(load_fixture("doctor-issues.json"), 0)
+    payload = load_fixture("doctor.json")
+    if scenario == "uninitialized":
+        payload["data"]["checks"][0] = {
+            "id": "store-permissions",
+            "status": "skip",
+            "message": "snapshot store has not been created yet",
+            "hint": "run bak snap to initialize the store with 0700 permissions",
+        }
+        payload["data"]["checks"][1] = {
+            "id": "scheduler-heartbeat",
+            "status": "skip",
+            "message": "scheduled backups are not installed",
+            "hint": None,
+        }
+    payload["data"]["include_credentials"] = state["config"]["include_credentials"]
+    payload["data"]["include_credentials_enabled_at"] = state["config"][
+        "include_credentials_enabled_at"
+    ]
+    return emit_json(payload, 0)
+
+
+def handle_config(
+    args: list[str],
+    state: dict[str, Any],
+    state_file: str | None,
+    scenario: str,
+) -> int:
+    if not args:
+        return emit_error("config", "VALIDATION_ERROR", "missing config subcommand", 2)
+    sub = args[0]
+    rest = args[1:]
+    cfg = state["config"]
+
+    def envelope(action: str, key: str | None = None, value: str | None = None) -> dict[str, Any]:
+        return {
             "schema_version": 1,
             "ok": True,
             "command": "config",
-            "data": {"key": "include_credentials", "value": enabled},
+            "data": {
+                "action": action,
+                "include_credentials": cfg["include_credentials"],
+                "include_credentials_enabled_at": cfg["include_credentials_enabled_at"],
+                "debounce_seconds": cfg["debounce_seconds"],
+                "volatile_debounce_seconds": cfg["volatile_debounce_seconds"],
+                "symlink_policy": cfg["symlink_policy"],
+                "key": key,
+                "value": value,
+            },
             "warnings": [],
             "error": None,
-        }) + "\n")
+        }
+
+    if sub == "show" and not rest:
+        return emit_json(envelope("show"))
+    if sub == "get" and len(rest) == 1:
+        key = rest[0]
+        if key == "include_credentials":
+            return emit_json(envelope("get", key, "true" if cfg["include_credentials"] else "false"))
+        if key in {"debounce_seconds", "volatile_debounce_seconds", "symlink_policy"}:
+            return emit_json(envelope("get", key, str(cfg[key])))
+        return emit_error(
+            "config",
+            "VALIDATION_ERROR",
+            f"unknown config key: {key}",
+            2,
+            hint="valid keys: include_credentials, debounce_seconds, volatile_debounce_seconds, symlink_policy",
+        )
+    if sub == "set" and len(rest) == 2:
+        if scenario == "lock-busy":
+            return emit_json(load_fixture("error-lock-busy.json"), 1)
+        if scenario == "error":
+            return emit_error("config", "IO_ERROR", "simulated config write failure", 1)
+        key, raw_val = rest
+        if key == "include_credentials":
+            if raw_val not in {"true", "false"}:
+                return emit_error("config", "VALIDATION_ERROR", "expected true or false", 2)
+            enabled = raw_val == "true"
+            cfg["include_credentials"] = enabled
+            cfg["include_credentials_enabled_at"] = utc_now_iso() if enabled else None
+        elif key in {"debounce_seconds", "volatile_debounce_seconds"}:
+            try:
+                secs = int(raw_val)
+            except ValueError:
+                return emit_error("config", "VALIDATION_ERROR", "expected integer seconds", 2)
+            if secs < 1 or secs > MAX_DEBOUNCE_SECONDS:
+                return emit_error(
+                    "config",
+                    "VALIDATION_ERROR",
+                    f"{key} must be between 1 and {MAX_DEBOUNCE_SECONDS}",
+                    2,
+                )
+            cfg[key] = secs
+        elif key == "symlink_policy":
+            if raw_val not in SYMLINK_POLICIES:
+                return emit_error(
+                    "config",
+                    "VALIDATION_ERROR",
+                    "expected platform-default, preserve-relative, copy-content, or skip",
+                    2,
+                )
+            cfg["symlink_policy"] = raw_val
+        else:
+            return emit_error("config", "VALIDATION_ERROR", f"unknown config key: {key}", 2)
+        save_state(state_file, state)
+        return emit_json(envelope("set", key, raw_val))
+    return emit_error("config", "VALIDATION_ERROR", "invalid config arguments", 2)
+
+
+def handle_schedule(
+    args: list[str],
+    state: dict[str, Any],
+    state_file: str | None,
+    scenario: str,
+) -> int:
+    if not args:
+        return emit_error("schedule", "VALIDATION_ERROR", "missing schedule subcommand", 2)
+    sub = args[0]
+    rest = args[1:]
+    profile, rest, err = parse_flag_value(rest, "--profile")
+    if err:
+        return emit_error("schedule", "VALIDATION_ERROR", err, 2)
+    if profile:
+        state["schedule"]["profile"] = profile
+
+    if sub == "status":
+        if rest:
+            return emit_error("schedule", "VALIDATION_ERROR", f"unexpected argument: {rest[0]}", 2)
+        return emit_json(
+            {
+                "schema_version": 1,
+                "ok": True,
+                "command": "schedule",
+                "data": {**state["schedule"], "action": "status"},
+                "warnings": [],
+                "error": None,
+            }
+        )
+    if sub == "install":
+        if scenario == "error":
+            return emit_error("schedule", "ENV_MISSING", "scheduler backend unavailable", 5)
+        interval, rest, err = parse_flag_value(rest, "--interval")
+        if err:
+            return emit_error("schedule", "VALIDATION_ERROR", err, 2)
+        if rest:
+            return emit_error("schedule", "VALIDATION_ERROR", f"unexpected argument: {rest[0]}", 2)
+        eff = interval or "15m"
+        if eff not in INTERVAL_MAP:
+            return emit_error(
+                "schedule",
+                "VALIDATION_ERROR",
+                "interval must be one of: 5m, 15m, 30m, 1h",
+                2,
+            )
+        state["schedule"]["installed"] = True
+        state["schedule"]["enabled"] = True
+        state["schedule"]["interval_seconds"] = INTERVAL_MAP[eff]
+        save_state(state_file, state)
+        return emit_json(
+            {
+                "schema_version": 1,
+                "ok": True,
+                "command": "schedule",
+                "data": {**state["schedule"], "action": "install"},
+                "warnings": [],
+                "error": None,
+            }
+        )
+    if sub == "remove":
+        if rest:
+            return emit_error("schedule", "VALIDATION_ERROR", f"unexpected argument: {rest[0]}", 2)
+        state["schedule"]["installed"] = False
+        state["schedule"]["enabled"] = False
+        state["schedule"]["interval_seconds"] = None
+        save_state(state_file, state)
+        return emit_json(
+            {
+                "schema_version": 1,
+                "ok": True,
+                "command": "schedule",
+                "data": {**state["schedule"], "action": "remove"},
+                "warnings": [],
+                "error": None,
+            }
+        )
+    return emit_error("schedule", "VALIDATION_ERROR", f"unknown schedule subcommand: {sub}", 2)
+
+
+def handle_hook(args: list[str], state: dict[str, Any]) -> int:
+    if not args:
+        return emit_error("hook", "VALIDATION_ERROR", "missing hook subcommand", 2)
+    sub = args[0]
+    rest = args[1:]
+    if sub == "status":
+        if rest:
+            return emit_error("hook", "VALIDATION_ERROR", f"unexpected argument: {rest[0]}", 2)
+        return emit_json(
+            {
+                "schema_version": 1,
+                "ok": True,
+                "command": "hook",
+                "data": {
+                    "action": "status",
+                    "debounce_seconds": state["config"]["debounce_seconds"],
+                    "volatile_debounce_seconds": state["config"]["volatile_debounce_seconds"],
+                    "snippets": [],
+                },
+                "warnings": [],
+                "error": None,
+            }
+        )
+    if sub == "install":
+        agent, rest, err = parse_flag_value(rest, "--agent")
+        if err:
+            return emit_error("hook", "VALIDATION_ERROR", err, 2)
+        if rest:
+            return emit_error("hook", "VALIDATION_ERROR", f"unexpected argument: {rest[0]}", 2)
+        snippets = HOOK_SNIPPETS
+        if agent is not None:
+            snippets = [s for s in HOOK_SNIPPETS if s["agent"] == agent]
+            if not snippets:
+                return emit_error("hook", "VALIDATION_ERROR", f"unknown hook agent: {agent}", 2)
+        return emit_json(
+            {
+                "schema_version": 1,
+                "ok": True,
+                "command": "hook",
+                "data": {
+                    "action": "install",
+                    "debounce_seconds": state["config"]["debounce_seconds"],
+                    "volatile_debounce_seconds": state["config"]["volatile_debounce_seconds"],
+                    "snippets": snippets,
+                },
+                "warnings": [],
+                "error": None,
+            }
+        )
+    return emit_error("hook", "VALIDATION_ERROR", f"unknown hook subcommand: {sub}", 2)
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        sys.stderr.write("bak stub requires a subcommand\n")
+        return 2
+    if argv[0] in {"-V", "--version", "version"}:
+        if "--json" in argv:
+            sys.stderr.write("error: unexpected argument '--json' found\n")
+            return 2
+        sys.stdout.write("bak 2.0.0\n")
         return 0
-    return emit("error.json", 2)
+    if argv[0] == "--json":
+        sys.stderr.write("error: '--json' must follow the subcommand in bak 2.0.0\n")
+        return 2
+
+    cmd = argv[0]
+    rest = argv[1:]
+    if "--json" not in rest:
+        sys.stderr.write("stub requires per-subcommand --json\n")
+        return 2
+    if cmd not in KNOWN_COMMANDS:
+        return emit_error("status", "VALIDATION_ERROR", f"unknown command: {cmd}", 2)
+    args = [tok for tok in rest if tok != "--json"]
+
+    scenario = os.environ.get("BAK_STUB_SCENARIO", "default").strip() or "default"
+    state_file = os.environ.get("BAK_STUB_STATE_FILE", "").strip() or None
+    if scenario == "slow":
+        time.sleep(0.35)
+
+    state = load_state(state_file, scenario)
+
+    if cmd == "status":
+        return handle_status(state, scenario)
+    if cmd == "list":
+        return handle_list(args, state, scenario, bool(state_file))
+    if cmd == "snap":
+        return handle_snap(args, state, state_file, scenario)
+    if cmd == "diff":
+        return handle_diff(args, state, scenario, bool(state_file))
+    if cmd in {"restore", "undo"}:
+        return handle_restore_or_undo(cmd, args, state, state_file, scenario)
+    if cmd == "doctor":
+        return handle_doctor(state, scenario)
+    if cmd == "config":
+        return handle_config(args, state, state_file, scenario)
+    if cmd == "schedule":
+        return handle_schedule(args, state, state_file, scenario)
+    if cmd == "hook":
+        return handle_hook(args, state)
+    return emit_json(load_fixture("error.json"), 2)
 
 
 if __name__ == "__main__":

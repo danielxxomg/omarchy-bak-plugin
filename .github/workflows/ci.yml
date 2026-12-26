@@ -20,8 +20,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate shell script syntax
-        run: bash -n tests/run tests/bak-stub
+      - name: Validate shell and Python syntax
+        run: |
+          bash -n tests/run
+          python3 -m py_compile tests/bak-stub
 
       - name: Validate JSON fixtures and manifest
         run: |

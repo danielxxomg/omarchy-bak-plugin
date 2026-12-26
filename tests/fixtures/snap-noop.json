@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "snap",
+  "data": {
+    "created": false,
+    "reason": "manual",
+    "snapshot_id": "snap_20261225T041812Z_a1b2c3d4",
+    "contains_credentials": false,
+    "skipped_count": 9,
+    "dedup_bytes": 0
+  },
+  "warnings": [
+    "no changes detected since latest snapshot"
+  ],
+  "error": null
+}

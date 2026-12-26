@@ -6,7 +6,7 @@
     "from": "snap_20261225T041812Z_a1b2c3d4",
     "to": "live",
     "stat_only": false,
-    "max_lines": 200,
+    "max_lines": 80,
     "truncated": false,
     "files": [
       {
@@ -17,7 +17,7 @@
         "redacted": false,
         "size_bytes": 412,
         "sha256_prefix": "a1b2c3d4",
-        "hunk": "@@ -2,4 +2,4 @@\n {\n-  \"theme\": \"dark\",\n+  \"theme\": \"light\",\n   \"cleanupPeriodDays\": 30\n }",
+        "hunk": "@@ -2,5 +2,5 @@\n {\n-  \"theme\": \"dark\",\n+  \"theme\": \"light\",\n   \"cleanupPeriodDays\": 30\n }",
         "lines_added": 1,
         "lines_removed": 1
       },
@@ -66,6 +66,18 @@
         "size_bytes": null,
         "sha256_prefix": null,
         "hunk": "[REDACTED: credential file]",
+        "lines_added": 0,
+        "lines_removed": 0
+      },
+      {
+        "path": ".config/omarchy/assets/banner.bin",
+        "agent": "omarchy",
+        "status": "modified",
+        "binary": true,
+        "redacted": false,
+        "size_bytes": 4096,
+        "sha256_prefix": "7f8e9d0c",
+        "hunk": null,
         "lines_added": 0,
         "lines_removed": 0
       },

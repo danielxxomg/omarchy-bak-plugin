@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "hook",
+  "data": {
+    "action": "status",
+    "debounce_seconds": 60,
+    "volatile_debounce_seconds": 900,
+    "snippets": []
+  },
+  "warnings": [],
+  "error": null
+}

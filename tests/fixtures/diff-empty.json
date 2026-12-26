@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "command": "diff",
+  "data": {
+    "from": "snap_20261225T041812Z_a1b2c3d4",
+    "to": "live",
+    "stat_only": false,
+    "max_lines": 80,
+    "truncated": false,
+    "files": []
+  },
+  "warnings": [],
+  "error": null
+}
