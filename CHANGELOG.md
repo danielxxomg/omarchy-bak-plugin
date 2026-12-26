@@ -5,6 +5,30 @@ All notable changes to `omarchy-bak-plugin` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-25
+
+### Added
+- 4-tab popup architecture (**Overview**, **History**, **Doctor**, **Config**) with keyboard navigation (`1`–`4`, `j`/`k`, `Enter`, `s`, `r`, `Esc`), `HeroHeader`, `TabStrip`, and shared overlay/state components.
+- Diff inspector with stat summary and unified patch view, forcing `[REDACTED: credential file]` for redacted or `skipped_credential` entries.
+- Selective two-phase restore (`bak restore <id> [--path <rel>] --dry-run --json` followed by `--confirm-token <tok>`) alongside two-phase undo in a unified `ConfirmOverlay`.
+- `bak 2.0.0` integration:
+  - Scheduled backups (`bak schedule status|install|remove --json`) supporting `5m`, `15m`, `30m`, and `1h` intervals with inline confirmation (**Install Timer** / **Remove Timer**).
+  - Read-only `bak hook install --json` snippet viewer in the Config tab (does not modify agent config files).
+  - Allowlisted config editor for `debounce_seconds` (`1`–`86400`), `volatile_debounce_seconds` (`1`–`86400`), and `symlink_policy` (`platform-default`, `preserve-relative`, `copy-content`, `skip`).
+  - CLI-only note keeping encrypted `age` bundles (`bak export` / `bak import`) out of the bar popup.
+- `barDisplay` widget setting (`"compact"` | `"label"`) in `manifest.json` and `BarWidget.qml`.
+- Marketplace static preview (`preview.png`, 1200x700) and animated demo (`assets/preview.gif`, 6 views) generated from fictional `tests/bak-stub` captures.
+
+### Changed
+- Renamed credential opt-in confirmation button label from **Confirm Enable** to **Enable Credentials** inside `ConfirmOverlay.qml`.
+- Moved animated README demo from root `preview.gif` to `assets/preview.gif` so root `preview.png` serves as the sole Marketplace `preview.*` image.
+- Updated `README.md` and `SECURITY.md` with v0.2.0 settings, shortcuts, allowlist, IPC exclusions, and honest compatibility notes.
+
+### Fixed
+- Preserved `ConfirmOverlay` open with inline error details when `config-creds`, `schedule-install`, `schedule-remove`, `restore-apply`, or `undo-apply` fails, closing only on success.
+- Ensured `_finishCommand` clears active command state reliably inside `finally` ordering and guarded `BakPopup.qml` confirm-close transitions with `Qt.callLater`.
+- Tightened Qt 6.12 layout, clipping, and visual polish across popup views, overlays, and bar widget states.
+
 ## [0.1.1] - 2026-12-25
 
 ### Fixed
