@@ -18,7 +18,7 @@ for name in "${FORBIDDEN[@]}"; do
     exit 1
   fi
 done
-if find "$ROOT" -path "$ROOT/.git" -prune -o -type l -print | grep -q .; then
+if [[ -n "$(find "$ROOT" -path "$ROOT/.git" -prune -o -type l -print -quit)" ]]; then
   echo "FAIL: symlink found in plugin tree" >&2
   exit 1
 fi
@@ -105,7 +105,7 @@ assert previews, "missing root preview image (preview.png/.jpg/.webp/.avif/.gif)
 print(f"PASS: syntax, manifest, {len(fixtures)} fixtures, README, LICENSE, preview checks")
 PY
 
-echo "[3/6] Running BakModel.js + bak-stub contract tests..."
+echo "[3/6] Running BakParsers.js + BakPresenters.js + bak-stub contract tests..."
 node "$ROOT/tests/test_model.mjs"
 
 echo "[4/6] Running static security and Qt 6.12 QML hygiene checks..."

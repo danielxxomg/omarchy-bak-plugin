@@ -3,7 +3,8 @@ import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "BakModel.js" as BakModel
+import "BakParsers.js" as BakParsers
+import "BakPresenters.js" as BakPresenters
 
 BarWidget {
   id: root
@@ -50,11 +51,11 @@ BarWidget {
 
   readonly property string compactLabel: {
     if (!root.serviceAvailable) return "bak ?"
-    const badge = BakModel.barBadgeText(root.driftedCount, root.bakMissing, root.hasError || root.bakState === "error")
+    const badge = BakPresenters.barBadgeText(root.driftedCount, root.bakMissing, root.hasError || root.bakState === "error")
     if (root.bakMissing || root.hasError || root.bakState === "error") return badge
     if (root.includeCredentials) return "CREDS"
     const age = root.bakService.lastSnapshot && root.bakService.lastSnapshot.createdAt
-      ? BakModel.relativeAge(root.bakService.lastSnapshot.createdAt).replace(" ago", "")
+      ? BakParsers.relativeAge(root.bakService.lastSnapshot.createdAt).replace(" ago", "")
       : ""
     if (root.driftedCount > 0) return age !== "" ? age : "drifted"
     if (root.schedulerStale && !root.schedulerQuietNote) return age !== "" ? ("stale · " + age) : "stale"
@@ -63,17 +64,17 @@ BarWidget {
 
   readonly property string tooltipSummary: {
     if (!root.serviceAvailable) return "bak: service unavailable"
-    var parts = ["bak: " + BakModel.statusHeadline(root.bakState, root.bakMissing, root.driftedCount)]
+    var parts = ["bak: " + BakPresenters.statusHeadline(root.bakState, root.bakMissing, root.driftedCount)]
     if (root.bakService.lastSnapshot && root.bakService.lastSnapshot.createdAt) {
-      const age = BakModel.relativeAge(root.bakService.lastSnapshot.createdAt)
+      const age = BakParsers.relativeAge(root.bakService.lastSnapshot.createdAt)
       if (age !== "") parts.push("last " + age)
     }
     if (root.busy) parts.push("working...")
-    else if (root.hasError) parts.push(BakModel.clipText(root.bakService.lastError, 80))
+    else if (root.hasError) parts.push(BakParsers.clipText(root.bakService.lastError, 80))
     if (root.schedulerStale && !root.schedulerQuietNote) parts.push("scheduler stale")
     if (root.includeCredentials) parts.push("CREDS ON")
     parts.push("L: open  M: refresh  R: snap")
-    return BakModel.clipText(parts.join(" · "), 220)
+    return BakParsers.clipText(parts.join(" · "), 220)
   }
 
   readonly property bool opened: popupLoader.item ? popupLoader.item.open === true : false
@@ -164,8 +165,6 @@ BarWidget {
   onSettingsChanged: syncSettingsToService()
   onBarChanged: {
     syncClickRegistration()
-    if (!root.bar) return
-    ensurePopupLoaded()
     if (popupLoader.item) {
       popupLoader.item.bar = root.bar
       popupLoader.item.anchorItem = root
@@ -174,7 +173,7 @@ BarWidget {
   Component.onCompleted: {
     syncClickRegistration()
     syncSettingsToService()
-    ensurePopupLoaded()
+    // BakPopup and views load lazily on first open(); Service.qml stays active for polling and IPC.
   }
   Component.onDestruction: {
     if (root._registeredBar && root._registeredBar.unregisterClickTarget) {
@@ -194,6 +193,65 @@ BarWidget {
     }
   }
 
+  component GlyphWithBadge : Item {
+    property real badgeTopMargin: Math.max(1, Math.round((root.barSize - Style.bar.iconCanvas) / 2) - Style.space(3))
+    property real badgeRightMargin: Style.space(1)
+    property bool showDot: false
+
+    OpticalGlyph {
+      anchors.centerIn: parent
+      width: Style.bar.iconCanvas
+      height: Style.bar.iconCanvas
+      text: root.barGlyph
+      fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+      fontSize: Style.bar.iconFont
+      paintedSize: Style.bar.iconSize
+      color: root.glyphColor
+    }
+
+    // Top-right numeric drift count badge with bar-background cutout
+    Rectangle {
+      visible: root.driftBadgeText !== ""
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.rightMargin: parent.badgeRightMargin
+      anchors.topMargin: parent.badgeTopMargin
+      radius: height / 2
+      color: root.badgeColor
+      border.color: root.cutoutColor
+      border.width: Math.max(1, Style.space(1))
+      implicitWidth: Math.max(Style.space(12), badgeText.implicitWidth + Style.space(7))
+      implicitHeight: Style.space(12)
+
+      Text {
+        id: badgeText
+        anchors.centerIn: parent
+        text: root.driftBadgeText
+        textFormat: Text.PlainText
+        renderType: root.crispRenderType
+        color: root.cutoutColor
+        font.family: root.bar ? root.bar.fontFamily : Style.font.family
+        font.pixelSize: Math.max(7, Style.space(8))
+        font.bold: true
+      }
+    }
+
+    // Bottom-right semantic alert dot (creds / stale / error / missing)
+    Rectangle {
+      visible: parent.showDot
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      anchors.rightMargin: Style.space(2)
+      anchors.bottomMargin: Math.max(1, Math.round((root.barSize - Style.bar.iconCanvas) / 2) - Style.space(2))
+      width: Style.space(7)
+      height: width
+      radius: width / 2
+      color: root.dotColor
+      border.color: root.cutoutColor
+      border.width: Math.max(1, Style.space(1))
+    }
+  }
+
   // Horizontal layout (compact glyph+badges or label mode)
   Item {
     id: hRoot
@@ -208,7 +266,7 @@ BarWidget {
       anchors.centerIn: parent
       spacing: Style.space(4)
 
-      Item {
+      GlyphWithBadge {
         id: hIconSlot
         width: Math.max(
           Style.bar.iconSlot,
@@ -217,59 +275,7 @@ BarWidget {
             : (root.driftBadgeText !== "" ? Style.bar.iconSlot + Style.space(4) : Style.bar.iconSlot)
         )
         height: root.barSize
-
-        OpticalGlyph {
-          anchors.centerIn: parent
-          width: Style.bar.iconCanvas
-          height: Style.bar.iconCanvas
-          text: root.barGlyph
-          fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
-          fontSize: Style.bar.iconFont
-          paintedSize: Style.bar.iconSize
-          color: root.glyphColor
-        }
-
-        // Top-right numeric drift count badge with bar-background cutout
-        Rectangle {
-          visible: root.driftBadgeText !== ""
-          anchors.right: parent.right
-          anchors.top: parent.top
-          anchors.rightMargin: Style.space(1)
-          anchors.topMargin: Math.max(1, Math.round((root.barSize - Style.bar.iconCanvas) / 2) - Style.space(3))
-          radius: height / 2
-          color: root.badgeColor
-          border.color: root.cutoutColor
-          border.width: Math.max(1, Style.space(1))
-          implicitWidth: Math.max(Style.space(12), hBadgeText.implicitWidth + Style.space(7))
-          implicitHeight: Style.space(12)
-
-          Text {
-            id: hBadgeText
-            anchors.centerIn: parent
-            text: root.driftBadgeText
-            textFormat: Text.PlainText
-            renderType: root.crispRenderType
-            color: root.cutoutColor
-            font.family: root.bar ? root.bar.fontFamily : Style.font.family
-            font.pixelSize: Math.max(7, Style.space(8))
-            font.bold: true
-          }
-        }
-
-        // Bottom-right semantic alert dot (creds / stale / error / missing)
-        Rectangle {
-          visible: root.showCornerDot
-          anchors.right: parent.right
-          anchors.bottom: parent.bottom
-          anchors.rightMargin: Style.space(2)
-          anchors.bottomMargin: Math.max(1, Math.round((root.barSize - Style.bar.iconCanvas) / 2) - Style.space(2))
-          width: Style.space(7)
-          height: width
-          radius: width / 2
-          color: root.dotColor
-          border.color: root.cutoutColor
-          border.width: Math.max(1, Style.space(1))
-        }
+        showDot: root.showCornerDot
       }
 
       Text {
@@ -304,53 +310,18 @@ BarWidget {
     anchors.centerIn: parent
     spacing: Style.space(2)
 
-    Item {
+    GlyphWithBadge {
       id: vIconSlot
       width: root.barSize
       height: Style.bar.iconSlot
+      badgeTopMargin: Style.space(2)
+      badgeRightMargin: Style.space(2)
       scale: vMouse.pressedButtons !== Qt.NoButton ? 0.90 : 1
       Behavior on scale {
         NumberAnimation {
           duration: Style.duration(160)
           easing.type: Easing.Bezier
           easing.bezierCurve: Style.easeOut
-        }
-      }
-
-      OpticalGlyph {
-        anchors.centerIn: parent
-        width: Style.bar.iconCanvas
-        height: Style.bar.iconCanvas
-        text: root.barGlyph
-        fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
-        fontSize: Style.bar.iconFont
-        paintedSize: Style.bar.iconSize
-        color: root.glyphColor
-      }
-
-      Rectangle {
-        visible: root.driftBadgeText !== ""
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.rightMargin: Style.space(2)
-        anchors.topMargin: Style.space(2)
-        radius: height / 2
-        color: root.badgeColor
-        border.color: root.cutoutColor
-        border.width: Math.max(1, Style.space(1))
-        implicitWidth: Math.max(Style.space(12), vBadgeText.implicitWidth + Style.space(7))
-        implicitHeight: Style.space(12)
-
-        Text {
-          id: vBadgeText
-          anchors.centerIn: parent
-          text: root.driftBadgeText
-          textFormat: Text.PlainText
-          renderType: root.crispRenderType
-          color: root.cutoutColor
-          font.family: root.bar ? root.bar.fontFamily : Style.font.family
-          font.pixelSize: Math.max(7, Style.space(8))
-          font.bold: true
         }
       }
 

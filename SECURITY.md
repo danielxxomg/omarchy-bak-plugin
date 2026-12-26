@@ -23,7 +23,7 @@
 - **Two-phase restore and undo:** Both selective restore (`bak restore <id> [--path <rel>]`) and undo require a `--dry-run --json` preview followed by an explicit confirmation overlay presenting the previewed changes and submitting `--confirm-token <tok>`.
 - **Read-only hook snippets:** The Config tab invokes `bak hook install --json`, which is strictly read-only in `bak 2.0.0` (prints JSON snippets without editing agent config files).
 - **CLI-only encrypted exports/imports:** `bak export` and `bak import` (encrypted `age` bundles) are intentionally **not** exposed in the bar popup and must be run directly in a terminal.
-- **Forced credential redaction:** `BakModel.parseDiff` forces `[REDACTED: credential file]` whenever `redacted === true` or `status === "skipped_credential"`, even if a CLI response omits redaction text.
+- **Forced credential redaction:** `BakParsers.parseDiff` forces `[REDACTED: credential file]` whenever `redacted === true` or `status === "skipped_credential"`, even if a CLI response omits redaction text.
 - **Plain-text rendering:** External text rendered in QML uses `Text.PlainText`.
 
 ## Bounded IPC Surface

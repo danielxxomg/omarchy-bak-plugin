@@ -3,7 +3,8 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../BakModel.js" as BakModel
+import "../BakParsers.js" as BakParsers
+import "../BakPresenters.js" as BakPresenters
 
 Column {
   id: root
@@ -26,7 +27,7 @@ Column {
   readonly property bool busy: root.svcOk && root.service.busy === true
   readonly property var pending: root.svcOk ? root.service.pendingAction : null
   readonly property string confirmToken: root.pending && root.pending.confirmToken ? String(root.pending.confirmToken) : ""
-  readonly property bool tokenFormatValid: root.confirmToken !== "" && BakModel.validConfirmToken(root.confirmToken)
+  readonly property bool tokenFormatValid: root.confirmToken !== "" && BakParsers.validConfirmToken(root.confirmToken)
   readonly property double expiresMs: root.pending && root.pending.expiresAt ? Date.parse(String(root.pending.expiresAt)) : NaN
   readonly property int remainingSec: Number.isFinite(root.expiresMs)
     ? Math.floor((root.expiresMs - root.nowMs) / 1000)
@@ -58,7 +59,7 @@ Column {
   readonly property string lastErrorCode: root.svcOk ? String(root.service.lastErrorCode || "") : ""
   readonly property string lastErrorHint: root.svcOk ? String(root.service.lastErrorHint || "") : ""
   readonly property var previewContext: root.svcOk ? root.service.lastPreviewContext : null
-  readonly property var previewState: BakModel.confirmPreviewState(
+  readonly property var previewState: BakPresenters.confirmPreviewState(
     root.mode,
     root.pending,
     root.lastErrorCode,
@@ -76,7 +77,7 @@ Column {
     }
     return ""
   }
-  readonly property string scheduleBackendLabel: BakModel.scheduleBackendLabel(root.scheduleBackendRaw)
+  readonly property string scheduleBackendLabel: BakPresenters.scheduleBackendLabel(root.scheduleBackendRaw)
   readonly property bool canConfirm: {
     if (!root.svcOk || root.busy) return false
     if (root.isRestoreOrUndo) return root.pending !== null && root.tokenFormatValid && !root.tokenExpired

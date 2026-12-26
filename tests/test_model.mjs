@@ -10,13 +10,20 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, "..")
 const STUB = path.join(__dirname, "bak-stub")
 
-// Load QML `.pragma library` BakModel.js in a clean VM context (strip directive only).
-const source = fs
-  .readFileSync(path.join(ROOT, "BakModel.js"), "utf8")
-  .replace(/^\.pragma library\s*\n/, "")
-const ctx = vm.createContext({})
-vm.runInContext(source, ctx, { filename: "BakModel.js" })
-const BakModel = ctx
+// Load QML `.pragma library` JS modules in isolated VM contexts (strip QML directives only).
+function loadQmlJs(relFile, imports = {}) {
+  const src = fs
+    .readFileSync(path.join(ROOT, relFile), "utf8")
+    .replace(/^\.pragma library\s*\n/, "")
+    .replace(/^\.import\s+"[^"]+"\s+as\s+\w+\s*\n/gm, "")
+  const ctx = vm.createContext({ ...imports })
+  vm.runInContext(src, ctx, { filename: relFile })
+  return ctx
+}
+
+const BakParsers = loadQmlJs("BakParsers.js")
+const BakPresenters = loadQmlJs("BakPresenters.js", { BakParsers })
+const BakModel = Object.assign({}, BakParsers, BakPresenters)
 
 function readFixture(name) {
   return fs.readFileSync(path.join(__dirname, "fixtures", name), "utf8")
@@ -692,4 +699,4 @@ try {
   fs.rmSync(tmpDir, { recursive: true, force: true })
 }
 
-console.log("PASS: BakModel.js + bak-stub fixture contract tests (13 suites)")
+console.log("PASS: BakParsers.js + BakPresenters.js + bak-stub fixture contract tests (13 suites)")
