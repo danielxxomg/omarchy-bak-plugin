@@ -10,7 +10,7 @@ elif [[ $# -gt 0 ]]; then
   exit 2
 fi
 
-echo "[1/6] Checking forbidden files, symlinks, and binaries..."
+echo "[1/7] Checking forbidden files, symlinks, and binaries..."
 FORBIDDEN=(AGENTS.md CLAUDE.md HANDOFF.md .claude .codex .agents .opencode)
 for name in "${FORBIDDEN[@]}"; do
   if [[ -e "$ROOT/$name" || -L "$ROOT/$name" ]]; then
@@ -47,7 +47,7 @@ for path in root.rglob("*"):
 print("PASS: no forbidden artifacts, symlinks, or native binaries")
 PY
 
-echo "[2/6] Validating shell syntax, Python stub syntax, manifest.json, and JSON fixtures..."
+echo "[2/7] Validating shell syntax, Python stub syntax, manifest.json, and JSON fixtures..."
 bash -n "$ROOT/tests/run"
 python3 - "$ROOT" <<'PY'
 import json
@@ -105,10 +105,10 @@ assert previews, "missing root preview image (preview.png/.jpg/.webp/.avif/.gif)
 print(f"PASS: syntax, manifest, {len(fixtures)} fixtures, README, LICENSE, preview checks")
 PY
 
-echo "[3/6] Running BakParsers.js + BakPresenters.js + bak-stub contract tests..."
+echo "[3/7] Running BakParsers.js + BakPresenters.js + bak-stub contract tests..."
 node "$ROOT/tests/test_model.mjs"
 
-echo "[4/6] Running static security and Qt 6.12 QML hygiene checks..."
+echo "[4/7] Running static security and Qt 6.12 QML hygiene checks..."
 python3 - "$ROOT" <<'PY'
 import re
 import sys
@@ -247,14 +247,14 @@ for path in root.rglob("*"):
 print(f"PASS: static security and Qt 6.12 QML hygiene checks ({len(qml_files)} QML files)")
 PY
 
-echo "[5/6] Checking Qt 6 qmllint (if installed with Omarchy shell)..."
+echo "[5/7] Checking Qt 6 qmllint (if installed with Omarchy shell)..."
 QMLLINT="/usr/lib/qt6/bin/qmllint"
 OMARCHY_SHELL="/usr/share/omarchy/shell"
 if [[ -x "$QMLLINT" && -d "$OMARCHY_SHELL" ]]; then
   TMP_QS="$(mktemp -d)"
   trap 'rm -rf "$TMP_QS"' EXIT
   ln -s "$OMARCHY_SHELL" "$TMP_QS/qs"
-  mapfile -t QML_FILES < <(find "$ROOT" -path "$ROOT/.git" -prune -o -name '*.qml' -print | sort)
+  mapfile -t QML_FILES < <(find "$ROOT" \( -path "$ROOT/.git" -o -path "$ROOT/tests/qml" \) -prune -o -name '*.qml' -print | sort)
   "$QMLLINT" -I "$TMP_QS" -I "$ROOT" --unqualified disable --missing-property disable "${QML_FILES[@]}"
   rm -rf "$TMP_QS"
   trap - EXIT
@@ -263,8 +263,19 @@ else
   echo "SKIP: Qt 6 qmllint or Omarchy shell not present"
 fi
 
+echo "[6/7] Running QtQuick.Test runtime suite (if qmltestrunner is installed)..."
+QMLTESTRUNNER="/usr/lib/qt6/bin/qmltestrunner"
+if [[ -x "$QMLTESTRUNNER" && -d "$ROOT/tests/qml" ]]; then
+  QT_QPA_PLATFORM=offscreen \
+  QT_QUICK_BACKEND=software \
+  "$QMLTESTRUNNER" -input "$ROOT/tests/qml" -import "$ROOT/tests/qml/imports" -o -,txt
+  echo "PASS: QtQuick.Test runtime suite"
+else
+  echo "SKIP: qmltestrunner not present"
+fi
+
 if [[ "$WITH_SKILL_VALIDATORS" -eq 1 ]]; then
-  echo "[6/6] Running Omarchy plugin skill validators..."
+  echo "[7/7] Running Omarchy plugin skill validators..."
   VALIDATOR=""
   PLAIN_CHECK=""
   for base in "$HOME/.gemini/config/skills/omarchy-plugin-test/scripts" "$HOME/.gemini/antigravity-cli/skills/omarchy-plugin-test/scripts"; do
@@ -286,7 +297,7 @@ if [[ "$WITH_SKILL_VALIDATORS" -eq 1 ]]; then
     echo "SKIP: check_plain_text.py not found"
   fi
 else
-  echo "[6/6] SKIP: optional skill validators (pass --with-skill-validators to enable)"
+  echo "[7/7] SKIP: optional skill validators (pass --with-skill-validators to enable)"
 fi
 
 echo "ALL CHECKS PASSED"

@@ -1,0 +1,3 @@
+singleton ProcessRegistry 1.0 ProcessRegistry.qml
+Process 1.0 Process.qml
+StdioCollector 1.0 StdioCollector.qml
