@@ -6,6 +6,6 @@ TextInput {
   property real cornerRadius: 4
   property real horizontalPadding: 8
   property real verticalPadding: 4
-  implicitWidth: 160
-  implicitHeight: 28
+  width: 160
+  height: 28
 }
