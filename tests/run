@@ -18,7 +18,7 @@ for name in "${FORBIDDEN[@]}"; do
     exit 1
   fi
 done
-if find "$ROOT" -path "$ROOT/.git" -prune -o -type l -print | grep -q .; then
+if [[ -n "$(find "$ROOT" -path "$ROOT/.git" -prune -o -type l -print -quit)" ]]; then
   echo "FAIL: symlink found in plugin tree" >&2
   exit 1
 fi
