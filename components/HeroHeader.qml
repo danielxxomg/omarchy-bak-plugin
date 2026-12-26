@@ -3,7 +3,8 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../BakModel.js" as BakModel
+import "../BakParsers.js" as BakParsers
+import "../BakPresenters.js" as BakPresenters
 
 Rectangle {
   id: root
@@ -30,7 +31,7 @@ Rectangle {
   readonly property int agentCount: root.svcOk && Array.isArray(root.service.trackedAgents) ? root.service.trackedAgents.length : 0
 
   readonly property string toneName: root.svcOk
-    ? BakModel.statusTone(
+    ? BakPresenters.statusTone(
         root.repoState,
         root.bakMissing,
         root.schedulerStale && !root.schedulerQuietNote,
@@ -57,7 +58,7 @@ Rectangle {
 
   readonly property string headlineText: {
     if (!root.svcOk) return "Service unavailable"
-    return BakModel.statusHeadline(root.repoState, root.bakMissing, root.driftedCount)
+    return BakPresenters.statusHeadline(root.repoState, root.bakMissing, root.driftedCount)
   }
 
   readonly property string subtitleText: {
@@ -67,7 +68,7 @@ Rectangle {
     if (root.repoState === "uninitialized") {
       parts.push("No snapshots yet")
     } else if (root.service.lastSnapshot && root.service.lastSnapshot.createdAt) {
-      const age = BakModel.relativeAge(root.service.lastSnapshot.createdAt)
+      const age = BakParsers.relativeAge(root.service.lastSnapshot.createdAt)
       if (age !== "") parts.push("Last " + age)
     } else if (root.service.loading === true) {
       parts.push("Checking status...")

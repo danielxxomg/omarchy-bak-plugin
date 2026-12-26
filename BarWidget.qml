@@ -3,7 +3,8 @@ import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "BakModel.js" as BakModel
+import "BakParsers.js" as BakParsers
+import "BakPresenters.js" as BakPresenters
 
 BarWidget {
   id: root
@@ -50,11 +51,11 @@ BarWidget {
 
   readonly property string compactLabel: {
     if (!root.serviceAvailable) return "bak ?"
-    const badge = BakModel.barBadgeText(root.driftedCount, root.bakMissing, root.hasError || root.bakState === "error")
+    const badge = BakPresenters.barBadgeText(root.driftedCount, root.bakMissing, root.hasError || root.bakState === "error")
     if (root.bakMissing || root.hasError || root.bakState === "error") return badge
     if (root.includeCredentials) return "CREDS"
     const age = root.bakService.lastSnapshot && root.bakService.lastSnapshot.createdAt
-      ? BakModel.relativeAge(root.bakService.lastSnapshot.createdAt).replace(" ago", "")
+      ? BakParsers.relativeAge(root.bakService.lastSnapshot.createdAt).replace(" ago", "")
       : ""
     if (root.driftedCount > 0) return age !== "" ? age : "drifted"
     if (root.schedulerStale && !root.schedulerQuietNote) return age !== "" ? ("stale · " + age) : "stale"
@@ -63,17 +64,17 @@ BarWidget {
 
   readonly property string tooltipSummary: {
     if (!root.serviceAvailable) return "bak: service unavailable"
-    var parts = ["bak: " + BakModel.statusHeadline(root.bakState, root.bakMissing, root.driftedCount)]
+    var parts = ["bak: " + BakPresenters.statusHeadline(root.bakState, root.bakMissing, root.driftedCount)]
     if (root.bakService.lastSnapshot && root.bakService.lastSnapshot.createdAt) {
-      const age = BakModel.relativeAge(root.bakService.lastSnapshot.createdAt)
+      const age = BakParsers.relativeAge(root.bakService.lastSnapshot.createdAt)
       if (age !== "") parts.push("last " + age)
     }
     if (root.busy) parts.push("working...")
-    else if (root.hasError) parts.push(BakModel.clipText(root.bakService.lastError, 80))
+    else if (root.hasError) parts.push(BakParsers.clipText(root.bakService.lastError, 80))
     if (root.schedulerStale && !root.schedulerQuietNote) parts.push("scheduler stale")
     if (root.includeCredentials) parts.push("CREDS ON")
     parts.push("L: open  M: refresh  R: snap")
-    return BakModel.clipText(parts.join(" · "), 220)
+    return BakParsers.clipText(parts.join(" · "), 220)
   }
 
   readonly property bool opened: popupLoader.item ? popupLoader.item.open === true : false

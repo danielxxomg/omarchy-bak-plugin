@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../BakModel.js" as BakModel
+import "../BakParsers.js" as BakParsers
 
 CursorSurface {
   id: root
@@ -20,7 +20,7 @@ CursorSurface {
 
   readonly property color subtleText: Util.alpha(Commons.Color.popups.text, 0.80)
   readonly property string snapId: root.snapshot && root.snapshot.id ? String(root.snapshot.id) : ""
-  readonly property string shortSnapId: BakModel.shortSnapshotId(root.snapId)
+  readonly property string shortSnapId: BakParsers.shortSnapshotId(root.snapId)
   readonly property string reason: root.snapshot && root.snapshot.reason ? String(root.snapshot.reason) : "manual"
   readonly property bool isWarnReason: root.reason === "pre-restore" || root.reason === "pre-export"
   readonly property bool isAccentReason: root.reason === "scheduled" || root.reason === "hook"
@@ -32,8 +32,8 @@ CursorSurface {
     : (root.isAccentReason ? Commons.Color.accent : root.subtleText)
   readonly property string ageText: {
     const iso = root.snapshot && root.snapshot.createdAt ? String(root.snapshot.createdAt) : ""
-    const rel = BakModel.relativeAge(iso)
-    return rel ? rel : BakModel.shortTimestamp(iso)
+    const rel = BakParsers.relativeAge(iso)
+    return rel ? rel : BakParsers.shortTimestamp(iso)
   }
   readonly property string subtitleText: {
     const label = root.snapshot && root.snapshot.label ? String(root.snapshot.label) : ""
@@ -43,7 +43,7 @@ CursorSurface {
     const prefix = (root.alwaysShowShortId || label !== "") ? (root.shortSnapId + " · ") : ""
     return prefix
       + String(fileCount) + " file" + (fileCount === 1 ? "" : "s")
-      + " · " + BakModel.formatBytes(dedupBytes)
+      + " · " + BakParsers.formatBytes(dedupBytes)
       + (agents.length > 0 ? (" · " + agents.join(", ")) : "")
   }
 

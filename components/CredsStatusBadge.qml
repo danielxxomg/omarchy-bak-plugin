@@ -1,7 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
-import "../BakModel.js" as BakModel
+import "../BakParsers.js" as BakParsers
 
 Column {
   id: root
@@ -58,7 +58,7 @@ Column {
     font.pixelSize: Style.font.caption
     text: root.credsEnabled
       ? (root.credsEnabledAt !== ""
-         ? "Enabled at " + BakModel.shortTimestamp(root.credsEnabledAt)
+         ? "Enabled at " + BakParsers.shortTimestamp(root.credsEnabledAt)
          : root.enabledFallbackText)
       : root.disabledText
   }

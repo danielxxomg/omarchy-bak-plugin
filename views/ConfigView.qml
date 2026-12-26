@@ -3,7 +3,8 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../BakModel.js" as BakModel
+import "../BakParsers.js" as BakParsers
+import "../BakPresenters.js" as BakPresenters
 import "../components"
 
 Column {
@@ -27,7 +28,7 @@ Column {
 
   readonly property color subtleText: Util.alpha(Commons.Color.popups.text, 0.78)
 
-  // Exact bak 2.0.0 schedule interval options (BakModel.VALID_SCHEDULE_INTERVALS)
+  // Exact bak 2.0.0 schedule interval options (BakParsers.VALID_SCHEDULE_INTERVALS)
   readonly property var scheduleIntervals: [
     { label: "5m", seconds: 300 },
     { label: "15m", seconds: 900 },
@@ -229,7 +230,7 @@ Column {
 
     function onLastConfigSaveChanged() {
       if (!root.service) return
-      const res = BakModel.resolveConfigSaveNotice(
+      const res = BakPresenters.resolveConfigSaveNotice(
         root.pendingSaveSeq,
         root.pendingSaveKey,
         root.service.lastConfigSave
@@ -721,7 +722,7 @@ Column {
           color: Commons.Color.foreground
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
-          text: root.lastRunAt !== "" ? BakModel.shortTimestamp(root.lastRunAt) : "Never recorded"
+          text: root.lastRunAt !== "" ? BakParsers.shortTimestamp(root.lastRunAt) : "Never recorded"
         }
       }
     }

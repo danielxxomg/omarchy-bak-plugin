@@ -15,7 +15,7 @@ No sudo or pkexec is required.
 - Opens a 4-tab popup card (**Overview**, **History**, **Doctor**, **Config**):
   - **Overview**: Snapshot health summary, drift status, quick **Snap Now** (`bak snap --reason manual --if-changed --json`), scheduler status, and recent snapshots.
   - **History**: Filterable snapshot list with agent chips, pagination, and quick access to diff and selective restore.
-  - **Diff Inspector**: Stat and unified patch views (always redacted by `bak --json` and forced to `[REDACTED: credential file]` in `BakModel.js` whenever `redacted === true` or `status === "skipped_credential"`).
+  - **Diff Inspector**: Stat and unified patch views (always redacted by `bak --json` and forced to `[REDACTED: credential file]` in `BakParsers.js` whenever `redacted === true` or `status === "skipped_credential"`).
   - **Doctor**: File permission checks, scheduler heartbeat status, read-only v1 notice, and Omarchy exclusion summary.
   - **Config**: Allowlisted `bak 2.0.0` settings (`debounce_seconds`, `volatile_debounce_seconds`, `symlink_policy`), scheduled backups (`bak schedule` with inline confirmation for `5m`, `15m`, `30m`, or `1h`), read-only `bak hook install --json` snippets, and explicit **Enable Credentials** confirmation overlay (never a 1-click toggle).
 - Supports **selective two-phase Restore** (`bak restore <id> [--path <rel>] --dry-run --json`, then `--confirm-token <tok>`) and **two-phase Undo** (`bak undo --dry-run --json`, then `--confirm-token <tok>`).

@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../BakModel.js" as BakModel
+import "../BakParsers.js" as BakParsers
 import "../components"
 
 Column {
@@ -66,9 +66,9 @@ Column {
   }
 
   function snapshotAge(iso) {
-    const rel = BakModel.relativeAge(iso)
+    const rel = BakParsers.relativeAge(iso)
     if (rel) return rel
-    return BakModel.shortTimestamp(iso)
+    return BakParsers.shortTimestamp(iso)
   }
 
   function activateCursor() {
@@ -94,7 +94,7 @@ Column {
 
   function submitQuickSnap() {
     if (root.isBusy || root.bakMissing) return
-    const cleaned = BakModel.sanitizeLabel(snapLabelField.text)
+    const cleaned = BakParsers.sanitizeLabel(snapLabelField.text)
     root.snapWithLabel(cleaned)
     snapLabelField.text = ""
     snapLabelField.focus = false
@@ -318,7 +318,7 @@ Column {
         label: "Snapshots"
         value: String(root.recentSnapshots.length) + (root.listNextCursor !== "" ? "+" : "")
         meta: root.lastSnapshot
-          ? (BakModel.formatBytes(root.lastSnapshot.dedupBytes) + " · " + root.snapshotAge(root.lastSnapshot.createdAt))
+          ? (BakParsers.formatBytes(root.lastSnapshot.dedupBytes) + " · " + root.snapshotAge(root.lastSnapshot.createdAt))
           : "None yet"
         tone: "muted"
         onClicked: root.openTab("history")
@@ -364,7 +364,7 @@ Column {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             anchors.margins: Style.spacing.md
-            text: BakModel.clipText(modelData, 200)
+            text: BakParsers.clipText(modelData, 200)
             textFormat: Text.PlainText
             color: Commons.Color.warning
             font.family: Style.font.family
@@ -414,7 +414,7 @@ Column {
 
           Text {
             Layout.fillWidth: true
-            text: "Credential backups are ON" + (root.includeCredentialsEnabledAt ? (" (since " + BakModel.shortTimestamp(root.includeCredentialsEnabledAt) + ")") : "")
+            text: "Credential backups are ON" + (root.includeCredentialsEnabledAt ? (" (since " + BakParsers.shortTimestamp(root.includeCredentialsEnabledAt) + ")") : "")
             textFormat: Text.PlainText
             color: Commons.Color.warning
             font.family: Style.font.family

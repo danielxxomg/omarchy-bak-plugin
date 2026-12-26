@@ -1,7 +1,8 @@
 import QtQuick
 import Quickshell.Io
 import qs.Commons
-import "BakModel.js" as BakModel
+import "BakParsers.js" as BakParsers
+import "BakPresenters.js" as BakPresenters
 
 Item {
   id: root
@@ -115,16 +116,16 @@ Item {
   }
 
   function _setNotice(message) {
-    const text = BakModel.clipText(message, BakModel.MAX_ERROR_CHARS)
+    const text = BakParsers.clipText(message, BakParsers.MAX_ERROR_CHARS)
     if (!text) return
     root.lastNotice = text
     noticeTimer.restart()
   }
 
   function _setError(message, code, hint, retryable, source) {
-    root.lastError = BakModel.clipText(message || "bak command failed", BakModel.MAX_ERROR_CHARS)
-    root.lastErrorCode = BakModel.clipText(code || "", 48)
-    root.lastErrorHint = BakModel.clipText(hint || "", BakModel.MAX_ERROR_CHARS)
+    root.lastError = BakParsers.clipText(message || "bak command failed", BakParsers.MAX_ERROR_CHARS)
+    root.lastErrorCode = BakParsers.clipText(code || "", 48)
+    root.lastErrorHint = BakParsers.clipText(hint || "", BakParsers.MAX_ERROR_CHARS)
     root.lastErrorRetryable = retryable === true
     root._errorSource = source !== undefined && source !== null ? String(source) : ""
   }
@@ -274,7 +275,7 @@ Item {
     let message = envError && envError.message ? envError.message : ""
 
     if (!message && stderrText) {
-      message = BakModel.clipText(stderrText, BakModel.MAX_ERROR_CHARS)
+      message = BakParsers.clipText(stderrText, BakParsers.MAX_ERROR_CHARS)
     }
     if (!message) {
       message = "bak " + cmd + " failed (exit " + exitCode + ")"
@@ -341,7 +342,7 @@ Item {
 
       if (cmd === "status") {
         root.loading = false
-        const st = BakModel.parseStatus(stdoutText)
+        const st = BakParsers.parseStatus(stdoutText)
         if (!st.ok) {
           root.repoState = "error"
           root._handleCliError(cmd, st.error, exitCode, stderrText, "")
@@ -385,7 +386,7 @@ Item {
         const isAppend = Boolean(meta && meta.append)
         root.listLoadingMore = false
         const limit = Math.max(1, Math.min(50, Math.round(Number(root.recentLimit) || 10)))
-        const listRes = BakModel.parseList(stdoutText, limit)
+        const listRes = BakParsers.parseList(stdoutText, limit)
         if (!listRes.ok) {
           root._handleCliError(cmd, listRes.error, exitCode, stderrText, "")
           return
@@ -408,7 +409,7 @@ Item {
       }
 
       if (cmd === "snap") {
-        const snapRes = BakModel.parseSnap(stdoutText)
+        const snapRes = BakParsers.parseSnap(stdoutText)
         if (!snapRes.ok) {
           root._handleCliError(cmd, snapRes.error, exitCode, stderrText, "")
           return
@@ -426,7 +427,7 @@ Item {
       }
 
       if (cmd === "diff") {
-        const diffRes = BakModel.parseDiff(stdoutText)
+        const diffRes = BakParsers.parseDiff(stdoutText)
         if (!diffRes.ok) {
           root._handleCliError(cmd, diffRes.error, exitCode, stderrText, "")
           return
@@ -438,7 +439,7 @@ Item {
 
       if (cmd === "restore-preview" || cmd === "undo-preview") {
         const expected = cmd === "restore-preview" ? "restore" : "undo"
-        const previewRes = BakModel.parseRestore(stdoutText, expected)
+        const previewRes = BakParsers.parseRestore(stdoutText, expected)
         if (!previewRes.ok) {
           root.pendingAction = null
           root._handleCliError(cmd, previewRes.error, exitCode, stderrText, "")
@@ -455,7 +456,7 @@ Item {
 
       if (cmd === "restore-apply" || cmd === "undo-apply") {
         const expectedApply = cmd === "restore-apply" ? "restore" : "undo"
-        const applyRes = BakModel.parseRestore(stdoutText, expectedApply)
+        const applyRes = BakParsers.parseRestore(stdoutText, expectedApply)
         if (!applyRes.ok) {
           root._handleCliError(cmd, applyRes.error, exitCode, stderrText, "Re-run preview before applying.")
           return
@@ -470,7 +471,7 @@ Item {
       }
 
       if (cmd === "doctor") {
-        const docRes = BakModel.parseDoctor(stdoutText)
+        const docRes = BakParsers.parseDoctor(stdoutText)
         if (!docRes.ok) {
           root._handleCliError(cmd, docRes.error, exitCode, stderrText, "")
           return
@@ -481,7 +482,7 @@ Item {
       }
 
       if (cmd === "config-show") {
-        const cfgRes = BakModel.parseConfig(stdoutText)
+        const cfgRes = BakParsers.parseConfig(stdoutText)
         if (!cfgRes.ok) {
           root._handleCliError(cmd, cfgRes.error, exitCode, stderrText, "")
           return
@@ -494,7 +495,7 @@ Item {
       }
 
       if (cmd === "config-set") {
-        const setRes = BakModel.parseConfig(stdoutText)
+        const setRes = BakParsers.parseConfig(stdoutText)
         if (!setRes.ok) {
           root._recordConfigSaveFailure(meta)
           root._handleCliError(cmd, setRes.error, exitCode, stderrText, "")
@@ -518,7 +519,7 @@ Item {
       }
 
       if (cmd === "config-creds") {
-        const credsRes = BakModel.parseConfig(stdoutText)
+        const credsRes = BakParsers.parseConfig(stdoutText)
         if (!credsRes.ok) {
           root._handleCliError(cmd, credsRes.error, exitCode, stderrText, "")
           return
@@ -537,7 +538,7 @@ Item {
       }
 
       if (cmd === "schedule-status" || cmd === "schedule-install" || cmd === "schedule-remove") {
-        const schRes = BakModel.parseSchedule(stdoutText)
+        const schRes = BakParsers.parseSchedule(stdoutText)
         if (!schRes.ok) {
           root._handleCliError(cmd, schRes.error, exitCode, stderrText, "")
           return
@@ -565,7 +566,7 @@ Item {
       }
 
       if (cmd === "hook-status") {
-        const hookRes = BakModel.parseHookStatus(stdoutText)
+        const hookRes = BakParsers.parseHookStatus(stdoutText)
         if (!hookRes.ok) {
           root._handleCliError(cmd, hookRes.error, exitCode, stderrText, "")
           return
@@ -591,7 +592,7 @@ Item {
 
   function refreshHistory(agentFilter, append) {
     const rawFilter = agentFilter === undefined || agentFilter === null ? "" : String(agentFilter).trim()
-    if (rawFilter && !BakModel.validAgentId(rawFilter)) {
+    if (rawFilter && !BakParsers.validAgentId(rawFilter)) {
       root._setError("Invalid agent filter", "VALIDATION_ERROR", "", false, "list")
       return false
     }
@@ -599,7 +600,7 @@ Item {
     let cursor = ""
     if (isAppend) {
       cursor = String(root.listNextCursor || "")
-      if (!cursor || !BakModel.validRefId(cursor)) return false
+      if (!cursor || !BakParsers.validRefId(cursor)) return false
       root.listLoadingMore = true
     } else {
       root.listLoadingMore = false
@@ -620,22 +621,22 @@ Item {
   }
 
   function snapNow(label) {
-    return root._enqueue("snap", BakModel.snapArgv(label), null)
+    return root._enqueue("snap", BakParsers.snapArgv(label), null)
   }
 
   function loadDiff(fromRef, toRef, statOnly, pathFilter) {
     const cleanFrom = fromRef === undefined || fromRef === null ? "" : String(fromRef).trim()
     const cleanTo = toRef === undefined || toRef === null ? "" : String(toRef).trim()
     const cleanPath = pathFilter === undefined || pathFilter === null ? "" : String(pathFilter).trim()
-    if (cleanFrom && !BakModel.validRefId(cleanFrom)) {
+    if (cleanFrom && !BakParsers.validRefId(cleanFrom)) {
       root._setError("Invalid diff source ref", "VALIDATION_ERROR", "", false, "diff")
       return false
     }
-    if (cleanTo && !BakModel.validRefId(cleanTo)) {
+    if (cleanTo && !BakParsers.validRefId(cleanTo)) {
       root._setError("Invalid diff target ref", "VALIDATION_ERROR", "", false, "diff")
       return false
     }
-    if (cleanPath && !BakModel.validRelPath(cleanPath)) {
+    if (cleanPath && !BakParsers.validRelPath(cleanPath)) {
       root._setError("Invalid diff path filter", "VALIDATION_ERROR", "", false, "diff")
       return false
     }
@@ -644,12 +645,12 @@ Item {
     root.diffStatOnly = statOnly === true
     root.diffPathFilter = cleanPath
 
-    return root._enqueue("diff", BakModel.diffArgv(cleanFrom, cleanTo, statOnly === true, cleanPath), null)
+    return root._enqueue("diff", BakParsers.diffArgv(cleanFrom, cleanTo, statOnly === true, cleanPath), null)
   }
 
   function previewRestore(snapId, pathsArray) {
     const cleanSnap = snapId === undefined || snapId === null ? "" : String(snapId).trim()
-    if (!cleanSnap || !BakModel.validRefId(cleanSnap)) {
+    if (!cleanSnap || !BakParsers.validRefId(cleanSnap)) {
       root._setError("Invalid snapshot ID for restore preview", "VALIDATION_ERROR", "", false, "restore-preview")
       return false
     }
@@ -658,7 +659,7 @@ Item {
       for (let i = 0; i < Math.min(pathsArray.length, 20); i++) {
         const p = String(pathsArray[i] || "").trim()
         if (!p) continue
-        if (!BakModel.validRelPath(p)) {
+        if (!BakParsers.validRelPath(p)) {
           root._setError("Invalid restore path filter", "VALIDATION_ERROR", "", false, "restore-preview")
           return false
         }
@@ -667,7 +668,7 @@ Item {
     }
     const previewCtx = { command: "restore", snapId: cleanSnap, paths: cleanPaths.slice() }
     root.lastPreviewContext = previewCtx
-    return root._enqueue("restore-preview", BakModel.restorePreviewArgv(cleanSnap, cleanPaths), previewCtx)
+    return root._enqueue("restore-preview", BakParsers.restorePreviewArgv(cleanSnap, cleanPaths), previewCtx)
   }
 
   function confirmRestore() {
@@ -680,17 +681,17 @@ Item {
     const reqPaths = Array.isArray(root.pendingAction.requestedPaths) ? root.pendingAction.requestedPaths : []
     const cleanReqPaths = []
     for (let i = 0; i < reqPaths.length; i++) {
-      if (BakModel.validRelPath(reqPaths[i])) cleanReqPaths.push(reqPaths[i])
+      if (BakParsers.validRelPath(reqPaths[i])) cleanReqPaths.push(reqPaths[i])
     }
-    if (targetSnap && BakModel.validRefId(targetSnap)) {
+    if (targetSnap && BakParsers.validRefId(targetSnap)) {
       root.lastPreviewContext = { command: "restore", snapId: targetSnap, paths: cleanReqPaths.slice() }
     }
-    if (!BakModel.validConfirmToken(token) || !BakModel.validRefId(targetSnap)) {
+    if (!BakParsers.validConfirmToken(token) || !BakParsers.validRefId(targetSnap)) {
       root.pendingAction = null
       root._setError("Invalid restore confirm token", "INVALID_CONFIRM_TOKEN", "Re-run preview.", true, "restore-apply")
       return false
     }
-    return root._enqueue("restore-apply", BakModel.restoreApplyArgv(targetSnap, cleanReqPaths, token), root.lastPreviewContext)
+    return root._enqueue("restore-apply", BakParsers.restoreApplyArgv(targetSnap, cleanReqPaths, token), root.lastPreviewContext)
   }
 
   function previewUndo() {
@@ -706,7 +707,7 @@ Item {
     }
     const token = String(root.pendingAction.confirmToken || "")
     root.lastPreviewContext = { command: "undo", snapId: "", paths: [] }
-    if (!BakModel.validConfirmToken(token)) {
+    if (!BakParsers.validConfirmToken(token)) {
       root.pendingAction = null
       root._setError("Invalid undo confirm token", "INVALID_CONFIRM_TOKEN", "Re-run preview.", true, "undo-apply")
       return false
@@ -751,7 +752,7 @@ Item {
     }
     if (k === "debounce_seconds" || k === "volatile_debounce_seconds") {
       const secs = Math.round(Number(value))
-      if (!Number.isFinite(secs) || secs < 1 || secs > BakModel.MAX_DEBOUNCE_SECONDS) {
+      if (!Number.isFinite(secs) || secs < 1 || secs > BakParsers.MAX_DEBOUNCE_SECONDS) {
         root._setError("Debounce interval must be between 1 and 86400 seconds.", "VALIDATION_ERROR", "", false, "config-set")
         return false
       }
@@ -760,7 +761,7 @@ Item {
     }
     if (k === "symlink_policy") {
       const policy = String(value || "").trim()
-      if (BakModel.VALID_SYMLINK_POLICIES.indexOf(policy) === -1) {
+      if (BakParsers.VALID_SYMLINK_POLICIES.indexOf(policy) === -1) {
         root._setError(
           "Invalid symlink policy. Expected platform-default, preserve-relative, copy-content, or skip.",
           "VALIDATION_ERROR",
@@ -798,7 +799,7 @@ Item {
 
   function installSchedule(interval) {
     const val = String(interval || "").trim()
-    if (BakModel.VALID_SCHEDULE_INTERVALS.indexOf(val) === -1) {
+    if (BakParsers.VALID_SCHEDULE_INTERVALS.indexOf(val) === -1) {
       root._setError("Invalid schedule interval. Expected 5m, 15m, 30m, or 1h.", "VALIDATION_ERROR", "", false, "schedule-install")
       return false
     }
@@ -836,7 +837,7 @@ Item {
     }
 
     function status(): string {
-      return BakModel.ipcStatusPayload(root)
+      return BakPresenters.ipcStatusPayload(root)
     }
   }
 
@@ -848,8 +849,8 @@ Item {
       waitForEnd: true
       // Safe UTF-16 memory cap: every UTF-16 code unit encodes to >= 1 UTF-8 byte,
       // so slicing at MAX_JSON_BYTES + 1 never truncates a valid <= MAX_JSON_BYTES
-      // response while ensuring BakModel.parseEnvelope rejects oversized outputs.
-      onStreamFinished: root._stdoutText = String(text || "").slice(0, BakModel.MAX_JSON_BYTES + 1)
+      // response while ensuring BakParsers.parseEnvelope rejects oversized outputs.
+      onStreamFinished: root._stdoutText = String(text || "").slice(0, BakParsers.MAX_JSON_BYTES + 1)
     }
 
     stderr: StdioCollector {

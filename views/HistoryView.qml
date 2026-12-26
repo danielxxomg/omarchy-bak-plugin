@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../BakModel.js" as BakModel
+import "../BakParsers.js" as BakParsers
 import "../components"
 
 Column {
@@ -71,7 +71,7 @@ Column {
 
   function submitLabelSnap() {
     if (root.isBusy || root.bakMissing) return
-    const cleaned = BakModel.sanitizeLabel(historyLabelField.text)
+    const cleaned = BakParsers.sanitizeLabel(historyLabelField.text)
     root.snapWithLabel(cleaned)
     historyLabelField.text = ""
     historyLabelField.focus = false

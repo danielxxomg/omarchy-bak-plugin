@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "../BakModel.js" as BakModel
+import "../BakParsers.js" as BakParsers
 
 Column {
   id: root
@@ -95,7 +95,7 @@ Column {
     for (let i = 0; i < root.recentSnapshots.length; i++) {
       const s = root.recentSnapshots[i]
       if (!s || !s.id) continue
-      const label = s.label ? BakModel.clipText(s.label, 18) : root.shortRef(s.id)
+      const label = s.label ? BakParsers.clipText(s.label, 18) : root.shortRef(s.id)
       opts.push({ value: String(s.id), label: label + " → Live" })
     }
     return opts
@@ -129,7 +129,7 @@ Column {
     if (!file) return false
     return file.redacted === true
       || String(file.status || "") === "skipped_credential"
-      || BakModel.isCredentialPath(String(file.path || ""))
+      || BakParsers.isCredentialPath(String(file.path || ""))
   }
 
   function statusTag(status, redacted) {
@@ -294,7 +294,7 @@ Column {
 
     Button {
       visible: root.diffPathFilter !== ""
-      text: BakModel.clipText(root.diffPathFilter, 26) + " ×"
+      text: BakParsers.clipText(root.diffPathFilter, 26) + " ×"
       fontSize: Style.font.caption
       horizontalPadding: Style.spacing.sm
       verticalPadding: Style.spacing.xs
@@ -478,7 +478,7 @@ Column {
         readonly property bool canExpand: !root.diffStatOnly && (fileBlock.redacted || modelData.binary === true || Boolean(modelData.hunk))
         readonly property var hunkLines: fileBlock.redacted || modelData.binary === true || !modelData.hunk
           ? []
-          : BakModel.parseHunkLines(String(modelData.hunk))
+          : BakParsers.parseHunkLines(String(modelData.hunk))
 
         width: parent.width
         spacing: 0
@@ -702,7 +702,7 @@ Column {
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
               anchors.margins: Style.spacing.md
-              text: BakModel.REDACTED_PLACEHOLDER
+              text: BakParsers.REDACTED_PLACEHOLDER
               textFormat: Text.PlainText
               color: Commons.Color.warning
               font.family: Style.font.family
@@ -795,7 +795,7 @@ Column {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.leftMargin: Style.spacing.sm
                     anchors.rightMargin: Style.spacing.sm
-                    text: lineKind === "redacted" ? BakModel.REDACTED_PLACEHOLDER : String(modelData.text || "")
+                    text: lineKind === "redacted" ? BakParsers.REDACTED_PLACEHOLDER : String(modelData.text || "")
                     textFormat: Text.PlainText
                     color: lineKind === "add"
                       ? Commons.Color.accent
