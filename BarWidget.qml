@@ -165,8 +165,6 @@ BarWidget {
   onSettingsChanged: syncSettingsToService()
   onBarChanged: {
     syncClickRegistration()
-    if (!root.bar) return
-    ensurePopupLoaded()
     if (popupLoader.item) {
       popupLoader.item.bar = root.bar
       popupLoader.item.anchorItem = root
@@ -175,7 +173,7 @@ BarWidget {
   Component.onCompleted: {
     syncClickRegistration()
     syncSettingsToService()
-    ensurePopupLoaded()
+    // BakPopup and views load lazily on first open(); Service.qml stays active for polling and IPC.
   }
   Component.onDestruction: {
     if (root._registeredBar && root._registeredBar.unregisterClickTarget) {

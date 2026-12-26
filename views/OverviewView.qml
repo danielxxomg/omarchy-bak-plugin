@@ -183,63 +183,29 @@ Column {
   }
 
   // Uninitialized repository welcome state.
-  Rectangle {
+  EmptyStateCard {
     visible: root.showUninitialized
     width: parent.width
-    radius: Style.cornerRadius
-    color: Util.alpha(Commons.Color.foreground, 0.05)
-    implicitHeight: uninitCol.implicitHeight + Style.spacing.xl * 2
+    title: "No snapshots yet"
+    titleSize: Style.font.title
+    description: root.trackedAgents.length > 0
+      ? ("Ready to snapshot " + root.trackedAgents.length + " detected agent config" + (root.trackedAgents.length === 1 ? "" : "s") + ": " + root.trackedAgents.join(", ") + ".")
+      : "Create your first local snapshot to start tracking changes across your agent configurations."
+    subtleText: root.subtleText
 
-    Column {
-      id: uninitCol
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.top: parent.top
-      anchors.margins: Style.spacing.xl
-      spacing: Style.spacing.md
+    Button {
+      text: root.isBusy ? "Creating..." : "Create first snapshot"
+      bordered: true
+      selected: true
+      enabled: !root.isBusy
+      opacity: enabled ? 1.0 : 0.45
+      onClicked: root.snapWithLabel("")
+    }
 
-      Text {
-        width: parent.width
-        text: "No snapshots yet"
-        textFormat: Text.PlainText
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.title
-        font.bold: true
-        wrapMode: Text.Wrap
-      }
-
-      Text {
-        width: parent.width
-        text: root.trackedAgents.length > 0
-          ? ("Ready to snapshot " + root.trackedAgents.length + " detected agent config" + (root.trackedAgents.length === 1 ? "" : "s") + ": " + root.trackedAgents.join(", ") + ".")
-          : "Create your first local snapshot to start tracking changes across your agent configurations."
-        textFormat: Text.PlainText
-        color: root.subtleText
-        font.family: Style.font.family
-        font.pixelSize: Style.font.bodySmall
-        wrapMode: Text.Wrap
-      }
-
-      Flow {
-        width: parent.width
-        spacing: Style.spacing.sm
-
-        Button {
-          text: root.isBusy ? "Creating..." : "Create first snapshot"
-          bordered: true
-          selected: true
-          enabled: !root.isBusy
-          opacity: enabled ? 1.0 : 0.45
-          onClicked: root.snapWithLabel("")
-        }
-
-        Button {
-          text: "Run doctor"
-          bordered: true
-          onClicked: root.openTab("doctor")
-        }
-      }
+    Button {
+      text: "Run doctor"
+      bordered: true
+      onClicked: root.openTab("doctor")
     }
   }
 

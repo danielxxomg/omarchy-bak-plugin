@@ -175,68 +175,33 @@ Column {
   }
 
   // Empty or filter-empty state.
-  Rectangle {
+  EmptyStateCard {
     visible: root.showEmpty
     width: parent.width
-    radius: Style.cornerRadius
-    color: Util.alpha(Commons.Color.foreground, 0.05)
-    implicitHeight: emptyCol.implicitHeight + Style.spacing.xl * 2
+    title: root.listAgentFilter !== ""
+      ? ("No snapshots for " + root.listAgentFilter)
+      : "No snapshots yet"
+    description: root.listAgentFilter !== ""
+      ? "Try clearing the agent filter or taking a new snapshot."
+      : "Take your first snapshot to inspect history, diffs, and safe restores here."
+    subtleText: root.subtleText
 
-    Column {
-      id: emptyCol
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.top: parent.top
-      anchors.margins: Style.spacing.xl
-      spacing: Style.spacing.md
+    Button {
+      visible: root.listAgentFilter !== ""
+      text: "Clear filter"
+      bordered: true
+      selected: true
+      onClicked: if (root.svcOk) root.service.refreshHistory("", false)
+    }
 
-      Text {
-        width: parent.width
-        text: root.listAgentFilter !== ""
-          ? ("No snapshots for " + root.listAgentFilter)
-          : "No snapshots yet"
-        textFormat: Text.PlainText
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.subtitle
-        font.bold: true
-        wrapMode: Text.Wrap
-      }
-
-      Text {
-        width: parent.width
-        text: root.listAgentFilter !== ""
-          ? "Try clearing the agent filter or taking a new snapshot."
-          : "Take your first snapshot to inspect history, diffs, and safe restores here."
-        textFormat: Text.PlainText
-        color: root.subtleText
-        font.family: Style.font.family
-        font.pixelSize: Style.font.bodySmall
-        wrapMode: Text.Wrap
-      }
-
-      Flow {
-        width: parent.width
-        spacing: Style.spacing.sm
-
-        Button {
-          visible: root.listAgentFilter !== ""
-          text: "Clear filter"
-          bordered: true
-          selected: true
-          onClicked: if (root.svcOk) root.service.refreshHistory("", false)
-        }
-
-        Button {
-          visible: root.listAgentFilter === ""
-          text: "Create first snapshot"
-          bordered: true
-          selected: true
-          enabled: !root.isBusy
-          opacity: enabled ? 1.0 : 0.45
-          onClicked: root.snapWithLabel("")
-        }
-      }
+    Button {
+      visible: root.listAgentFilter === ""
+      text: "Create first snapshot"
+      bordered: true
+      selected: true
+      enabled: !root.isBusy
+      opacity: enabled ? 1.0 : 0.45
+      onClicked: root.snapWithLabel("")
     }
   }
 

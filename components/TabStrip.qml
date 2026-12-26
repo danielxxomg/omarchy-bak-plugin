@@ -35,18 +35,8 @@ Item {
     color: Util.alpha(Commons.Color.popups.text, 0.04)
   }
 
-  // Sliding active fill
-  Rectangle {
-    id: activeFill
+  component SlidingIndicator : Rectangle {
     visible: root.tabList.length > 0
-    width: Math.max(0, root.segmentWidth - Style.space(4))
-    height: Math.max(0, root.height - Style.space(4))
-    y: Style.space(2)
-    x: (LayoutMirroring.enabled
-      ? (root.tabList.length - 1 - root.activeIndex) * root.segmentWidth
-      : root.activeIndex * root.segmentWidth) + Style.space(2)
-    radius: Math.max(0, Style.cornerRadius - 1)
-    color: Util.alpha(Commons.Color.accent, 0.14)
 
     Behavior on x {
       NumberAnimation {
@@ -62,6 +52,19 @@ Item {
         easing.bezierCurve: Style.easeOut
       }
     }
+  }
+
+  // Sliding active fill
+  SlidingIndicator {
+    id: activeFill
+    width: Math.max(0, root.segmentWidth - Style.space(4))
+    height: Math.max(0, root.height - Style.space(4))
+    y: Style.space(2)
+    x: (LayoutMirroring.enabled
+      ? (root.tabList.length - 1 - root.activeIndex) * root.segmentWidth
+      : root.activeIndex * root.segmentWidth) + Style.space(2)
+    radius: Math.max(0, Style.cornerRadius - 1)
+    color: Util.alpha(Commons.Color.accent, 0.14)
   }
 
   Row {
@@ -152,9 +155,8 @@ Item {
   }
 
   // Animated bottom underline indicator
-  Rectangle {
+  SlidingIndicator {
     id: underline
-    visible: root.tabList.length > 0
     height: Math.max(2, Style.space(2))
     width: Math.max(Style.space(16), root.segmentWidth - Style.space(16))
     y: root.height - height
@@ -163,20 +165,5 @@ Item {
       : root.activeIndex * root.segmentWidth) + (root.segmentWidth - width) / 2
     radius: height / 2
     color: Commons.Color.accent
-
-    Behavior on x {
-      NumberAnimation {
-        duration: Style.duration(160)
-        easing.type: Easing.Bezier
-        easing.bezierCurve: Style.easeOut
-      }
-    }
-    Behavior on width {
-      NumberAnimation {
-        duration: Style.duration(160)
-        easing.type: Easing.Bezier
-        easing.bezierCurve: Style.easeOut
-      }
-    }
   }
 }

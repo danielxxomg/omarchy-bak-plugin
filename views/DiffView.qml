@@ -4,6 +4,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "../BakParsers.js" as BakParsers
+import "../components"
 
 Column {
   id: root
@@ -402,63 +403,28 @@ Column {
   }
 
   // Empty / not-loaded state.
-  Rectangle {
+  EmptyStateCard {
     visible: !root.bakMissing && !root.isDiffLoading && (root.diff === null || root.files.length === 0)
     width: parent.width
-    radius: Style.cornerRadius
-    color: Util.alpha(Commons.Color.foreground, 0.05)
-    implicitHeight: diffEmptyCol.implicitHeight + Style.spacing.xl * 2
+    title: root.diff === null ? "No diff loaded yet" : "No changes detected"
+    description: root.diff === null
+      ? "Load the latest diff to inspect changed agent configuration files."
+      : ((root.effectiveFrom ? root.shortRef(root.effectiveFrom) : "Latest") + " matches " + root.shortRef(root.effectiveTo) + ".")
+    subtleText: root.subtleText
 
-    Column {
-      id: diffEmptyCol
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.top: parent.top
-      anchors.margins: Style.spacing.xl
-      spacing: Style.spacing.md
+    Button {
+      visible: root.diff === null
+      text: "Load latest diff"
+      bordered: true
+      selected: true
+      onClicked: if (root.svcOk) root.service.loadDiff("", "", root.diffStatOnly, root.diffPathFilter)
+    }
 
-      Text {
-        width: parent.width
-        text: root.diff === null ? "No diff loaded yet" : "No changes detected"
-        textFormat: Text.PlainText
-        color: Commons.Color.popups.text
-        font.family: Style.font.family
-        font.pixelSize: Style.font.subtitle
-        font.bold: true
-        wrapMode: Text.Wrap
-      }
-
-      Text {
-        width: parent.width
-        text: root.diff === null
-          ? "Load the latest diff to inspect changed agent configuration files."
-          : ((root.effectiveFrom ? root.shortRef(root.effectiveFrom) : "Latest") + " matches " + root.shortRef(root.effectiveTo) + ".")
-        textFormat: Text.PlainText
-        color: root.subtleText
-        font.family: Style.font.family
-        font.pixelSize: Style.font.bodySmall
-        wrapMode: Text.Wrap
-      }
-
-      Flow {
-        width: parent.width
-        spacing: Style.spacing.sm
-
-        Button {
-          visible: root.diff === null
-          text: "Load latest diff"
-          bordered: true
-          selected: true
-          onClicked: if (root.svcOk) root.service.loadDiff("", "", root.diffStatOnly, root.diffPathFilter)
-        }
-
-        Button {
-          visible: root.diff !== null && root.diffPathFilter !== ""
-          text: "Clear path filter"
-          bordered: true
-          onClicked: if (root.svcOk) root.service.loadDiff(root.diffFrom, root.diffTo, root.diffStatOnly, "")
-        }
-      }
+    Button {
+      visible: root.diff !== null && root.diffPathFilter !== ""
+      text: "Clear path filter"
+      bordered: true
+      onClicked: if (root.svcOk) root.service.loadDiff(root.diffFrom, root.diffTo, root.diffStatOnly, "")
     }
   }
 
