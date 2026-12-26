@@ -5,6 +5,16 @@ All notable changes to `omarchy-bak-plugin` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-25
+
+### Fixed
+- Moved `Connections` inside `bodyCol` in `BakPopup.qml` so `PopupCard.contentItem` only receives visual `QQuickItem` children (fixes popup load failure under Qt 6.12).
+- Switched `BarWidget.qml` `Loader` to `setSource(Qt.resolvedUrl("BakPopup.qml"), { anchorItem, bar, owner, service })` so `PopupCard`'s required `anchorItem` and `bar` properties are provided at instantiation time.
+- Surfaced `busy`, `lastError`, and `lastNotice` in `BarWidget.qml`'s tooltip summary so right-click `snapNow()` provides immediate feedback.
+
+### Changed
+- Updated `README.md` and `BakPopup.qml` missing-CLI guidance to highlight live `cargo install bak-cli --locked`, Homebrew (`danielxxomg/bak-cli-tap`), and GitHub Releases (`v2.0.0+`) while AUR registrations remain closed in 2026.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added
