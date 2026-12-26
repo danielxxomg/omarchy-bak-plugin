@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import Quickshell
 import "../.."
 
 TestCase {
@@ -97,6 +98,12 @@ TestCase {
       settings: { pollIntervalSeconds: 120, recentLimit: 25, barDisplay: "label" }
     })
     verify(widget !== null)
+    compare(QsWindow.window, null)
+    compare(widget.windowScale, 1)
+    QsWindow.window = { devicePixelRatio: 2 }
+    compare(widget.windowScale, 2)
+    QsWindow.window = null
+    compare(widget.windowScale, 1)
     compare(widget.barDisplay, "label")
     compare(svc.pollIntervalSeconds, 120)
     compare(svc.recentLimit, 25)
