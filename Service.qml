@@ -75,6 +75,9 @@ Item {
 
   property var doctorResult: null
   property var pendingAction: null
+  property var lastPreviewContext: null
+  property int configSaveSeq: 0
+  property var lastConfigSave: null
 
   property string lastError: ""
   property string lastErrorCode: ""
@@ -249,6 +252,12 @@ Item {
     root._startCommand(item.command, item.argv, item.meta)
   }
 
+  function _recordConfigSaveFailure(meta) {
+    const seq = meta && Number(meta.requestSeq || 0) > 0 ? Number(meta.requestSeq) : root.configSaveSeq
+    const key = meta && meta.key ? String(meta.key) : ""
+    root.lastConfigSave = { seq: seq, ok: false, key: key, value: "" }
+  }
+
   function _settleMissing(cmd) {
     root.bakMissing = true
     root.repoState = "unavailable"
@@ -307,11 +316,13 @@ Item {
           root.repoState = "error"
         }
         if (cmd === "list") root.listLoadingMore = false
+        if (cmd === "config-set") root._recordConfigSaveFailure(meta)
         root._setError("bak " + cmd + " timed out", "TIMEOUT", "Retry after checking disk or lock state.", true, cmd)
         return
       }
 
       if (exitCode === 127 || (!started && exitCode !== 0 && !String(stdoutText || "").trim())) {
+        if (cmd === "config-set") root._recordConfigSaveFailure(meta)
         root._settleMissing(cmd)
         return
       }
@@ -323,6 +334,7 @@ Item {
           root.repoState = "error"
         }
         if (cmd === "list") root.listLoadingMore = false
+        if (cmd === "config-set") root._recordConfigSaveFailure(meta)
         root._setError("bak " + cmd + " terminated abnormally", "ABNORMAL_EXIT", "", true, cmd)
         return
       }
@@ -403,6 +415,7 @@ Item {
         }
         root._clearErrorFor(cmd)
         root.pendingAction = null
+        root.lastPreviewContext = null
         root._setNotice(
           snapRes.data.created
             ? ("Snapshot created: " + snapRes.data.snapshotId)
@@ -449,6 +462,7 @@ Item {
         }
         root._clearErrorFor(cmd)
         root.pendingAction = null
+        root.lastPreviewContext = null
         const safety = applyRes.data.safetySnapshotId ? (" · safety: " + applyRes.data.safetySnapshotId) : ""
         root._setNotice("Restored " + applyRes.data.restoredCount + " file(s)" + safety)
         root.refresh()
@@ -482,12 +496,24 @@ Item {
       if (cmd === "config-set") {
         const setRes = BakModel.parseConfig(stdoutText)
         if (!setRes.ok) {
+          root._recordConfigSaveFailure(meta)
           root._handleCliError(cmd, setRes.error, exitCode, stderrText, "")
           return
         }
         root._clearErrorFor(cmd)
+        const savedKey = setRes.data.key || (meta && meta.key ? String(meta.key) : "")
+        const savedVal = setRes.data.value !== "" ? String(setRes.data.value)
+          : (savedKey === "debounce_seconds" ? String(setRes.data.debounceSeconds)
+            : (savedKey === "volatile_debounce_seconds" ? String(setRes.data.volatileDebounceSeconds)
+              : (savedKey === "symlink_policy" ? String(setRes.data.symlinkPolicy) : "")))
         root.configData = Object.assign({ loaded: true }, setRes.data)
-        root._setNotice("Updated " + (setRes.data.key || "setting") + (setRes.data.value ? (" = " + setRes.data.value) : ""))
+        root.lastConfigSave = {
+          seq: meta && Number(meta.requestSeq || 0) > 0 ? Number(meta.requestSeq) : root.configSaveSeq,
+          ok: true,
+          key: savedKey,
+          value: savedVal
+        }
+        root._setNotice("Updated " + (savedKey || "setting") + (savedVal ? (" = " + savedVal) : ""))
         return
       }
 
@@ -594,14 +620,7 @@ Item {
   }
 
   function snapNow(label) {
-    const cleanLabel = BakModel.sanitizeLabel(label)
-    const argv = ["bak", "snap", "--reason", "manual", "--if-changed"]
-    if (cleanLabel) {
-      argv.push("--label")
-      argv.push(cleanLabel)
-    }
-    argv.push("--json")
-    return root._enqueue("snap", argv, null)
+    return root._enqueue("snap", BakModel.snapArgv(label), null)
   }
 
   function loadDiff(fromRef, toRef, statOnly, pathFilter) {
@@ -625,22 +644,7 @@ Item {
     root.diffStatOnly = statOnly === true
     root.diffPathFilter = cleanPath
 
-    const argv = ["bak", "diff"]
-    if (cleanFrom) {
-      argv.push(cleanFrom)
-      if (cleanTo) argv.push(cleanTo)
-    }
-    if (cleanPath) {
-      argv.push("--path")
-      argv.push(cleanPath)
-    }
-    if (statOnly === true) {
-      argv.push("--stat")
-    }
-    argv.push("--max-lines")
-    argv.push("80")
-    argv.push("--json")
-    return root._enqueue("diff", argv, null)
+    return root._enqueue("diff", BakModel.diffArgv(cleanFrom, cleanTo, statOnly === true, cleanPath), null)
   }
 
   function previewRestore(snapId, pathsArray) {
@@ -661,14 +665,9 @@ Item {
         cleanPaths.push(p)
       }
     }
-    const argv = ["bak", "restore", cleanSnap]
-    for (let j = 0; j < cleanPaths.length; j++) {
-      argv.push("--path")
-      argv.push(cleanPaths[j])
-    }
-    argv.push("--dry-run")
-    argv.push("--json")
-    return root._enqueue("restore-preview", argv, { paths: cleanPaths })
+    const previewCtx = { command: "restore", snapId: cleanSnap, paths: cleanPaths.slice() }
+    root.lastPreviewContext = previewCtx
+    return root._enqueue("restore-preview", BakModel.restorePreviewArgv(cleanSnap, cleanPaths), previewCtx)
   }
 
   function confirmRestore() {
@@ -678,27 +677,26 @@ Item {
     }
     const token = String(root.pendingAction.confirmToken || "")
     const targetSnap = String(root.pendingAction.targetSnapshotId || "")
+    const reqPaths = Array.isArray(root.pendingAction.requestedPaths) ? root.pendingAction.requestedPaths : []
+    const cleanReqPaths = []
+    for (let i = 0; i < reqPaths.length; i++) {
+      if (BakModel.validRelPath(reqPaths[i])) cleanReqPaths.push(reqPaths[i])
+    }
+    if (targetSnap && BakModel.validRefId(targetSnap)) {
+      root.lastPreviewContext = { command: "restore", snapId: targetSnap, paths: cleanReqPaths.slice() }
+    }
     if (!BakModel.validConfirmToken(token) || !BakModel.validRefId(targetSnap)) {
       root.pendingAction = null
       root._setError("Invalid restore confirm token", "INVALID_CONFIRM_TOKEN", "Re-run preview.", true, "restore-apply")
       return false
     }
-    const argv = ["bak", "restore", targetSnap]
-    const reqPaths = Array.isArray(root.pendingAction.requestedPaths) ? root.pendingAction.requestedPaths : []
-    for (let i = 0; i < reqPaths.length; i++) {
-      if (BakModel.validRelPath(reqPaths[i])) {
-        argv.push("--path")
-        argv.push(reqPaths[i])
-      }
-    }
-    argv.push("--confirm-token")
-    argv.push(token)
-    argv.push("--json")
-    return root._enqueue("restore-apply", argv, null)
+    return root._enqueue("restore-apply", BakModel.restoreApplyArgv(targetSnap, cleanReqPaths, token), root.lastPreviewContext)
   }
 
   function previewUndo() {
-    return root._enqueue("undo-preview", ["bak", "undo", "--dry-run", "--json"], null)
+    const previewCtx = { command: "undo", snapId: "", paths: [] }
+    root.lastPreviewContext = previewCtx
+    return root._enqueue("undo-preview", ["bak", "undo", "--dry-run", "--json"], previewCtx)
   }
 
   function confirmUndo() {
@@ -707,16 +705,32 @@ Item {
       return false
     }
     const token = String(root.pendingAction.confirmToken || "")
+    root.lastPreviewContext = { command: "undo", snapId: "", paths: [] }
     if (!BakModel.validConfirmToken(token)) {
       root.pendingAction = null
       root._setError("Invalid undo confirm token", "INVALID_CONFIRM_TOKEN", "Re-run preview.", true, "undo-apply")
       return false
     }
-    return root._enqueue("undo-apply", ["bak", "undo", "--confirm-token", token, "--json"], null)
+    return root._enqueue("undo-apply", ["bak", "undo", "--confirm-token", token, "--json"], root.lastPreviewContext)
+  }
+
+  function rerunPreview() {
+    const ctx = root.lastPreviewContext
+    if (!ctx || !ctx.command) return false
+    root._clearErrorState()
+    if (ctx.command === "restore") {
+      if (!ctx.snapId) return false
+      return root.previewRestore(String(ctx.snapId), Array.isArray(ctx.paths) ? ctx.paths : [])
+    }
+    if (ctx.command === "undo") {
+      return root.previewUndo()
+    }
+    return false
   }
 
   function clearPendingAction() {
     root.pendingAction = null
+    root.lastPreviewContext = null
   }
 
   function loadDoctor() {
@@ -741,7 +755,8 @@ Item {
         root._setError("Debounce interval must be between 1 and 86400 seconds.", "VALIDATION_ERROR", "", false, "config-set")
         return false
       }
-      return root._enqueue("config-set", ["bak", "config", "set", k, String(secs), "--json"], null)
+      root.configSaveSeq += 1
+      return root._enqueue("config-set", ["bak", "config", "set", k, String(secs), "--json"], { requestSeq: root.configSaveSeq, key: k })
     }
     if (k === "symlink_policy") {
       const policy = String(value || "").trim()
@@ -755,7 +770,8 @@ Item {
         )
         return false
       }
-      return root._enqueue("config-set", ["bak", "config", "set", k, policy, "--json"], null)
+      root.configSaveSeq += 1
+      return root._enqueue("config-set", ["bak", "config", "set", k, policy, "--json"], { requestSeq: root.configSaveSeq, key: k })
     }
     root._setError("Disallowed config key", "VALIDATION_ERROR", "", false, "config-set")
     return false
@@ -830,6 +846,9 @@ Item {
 
     stdout: StdioCollector {
       waitForEnd: true
+      // Safe UTF-16 memory cap: every UTF-16 code unit encodes to >= 1 UTF-8 byte,
+      // so slicing at MAX_JSON_BYTES + 1 never truncates a valid <= MAX_JSON_BYTES
+      // response while ensuring BakModel.parseEnvelope rejects oversized outputs.
       onStreamFinished: root._stdoutText = String(text || "").slice(0, BakModel.MAX_JSON_BYTES + 1)
     }
 
@@ -851,6 +870,7 @@ Item {
           watchdogTimer.stop()
           root._exitHandled = true
           const cmd = root._activeCommand
+          const meta = root._activeMeta
           const started = root._procStarted
           const timedOut = root._timedOut
           root._activeCommand = ""
@@ -860,6 +880,7 @@ Item {
           root._timedOut = false
           root._procStarted = false
           try {
+            if (cmd === "config-set") root._recordConfigSaveFailure(meta)
             if (timedOut) {
               if (cmd === "status") {
                 root.loading = false

@@ -1,7 +1,7 @@
 .pragma library
 
 var SCHEMA_VERSION = 1
-var MAX_JSON_BYTES = 131072
+var MAX_JSON_BYTES = 1048576
 var MAX_ERROR_CHARS = 240
 var MAX_LIST_ITEMS = 50
 var MAX_DIFF_FILES = 50
@@ -238,13 +238,50 @@ function failEnvelope(code, message, retryable, hint, command, warnings, rawErro
   }
 }
 
+function utf8ByteLength(value, maxBytes) {
+  const s = String(value === undefined || value === null ? "" : value)
+  const limit = Number.isFinite(Number(maxBytes)) && Number(maxBytes) >= 0 ? Number(maxBytes) : Infinity
+  let bytes = 0
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i)
+    if (code < 0x80) {
+      bytes += 1
+    } else if (code < 0x800) {
+      bytes += 2
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4
+        i += 1
+      } else {
+        bytes += 3
+      }
+    } else {
+      bytes += 3
+    }
+    if (bytes > limit) return bytes
+  }
+  return bytes
+}
+
 function parseEnvelope(rawText, expectedCommand) {
   const raw = String(rawText === undefined || rawText === null ? "" : rawText)
   if (!raw.trim()) {
     return failEnvelope("EMPTY_OUTPUT", "bak returned empty output", true, "", expectedCommand || "", [], "")
   }
-  if (raw.length > MAX_JSON_BYTES) {
-    return failEnvelope("RESPONSE_TOO_LARGE", "bak JSON response exceeded safety limit", false, "", expectedCommand || "", [], "")
+  if (utf8ByteLength(raw, MAX_JSON_BYTES) > MAX_JSON_BYTES) {
+    const hint = expectedCommand === "diff"
+      ? "Use stat mode or filter by path to narrow large diffs."
+      : "Narrow the query or run the bak command in a terminal."
+    return failEnvelope(
+      "RESPONSE_TOO_LARGE",
+      "bak JSON response exceeded " + formatBytes(MAX_JSON_BYTES) + " safety limit",
+      false,
+      hint,
+      expectedCommand || "",
+      [],
+      ""
+    )
   }
 
   let parsed
@@ -489,6 +526,8 @@ function parseDiff(rawText) {
       statOnly: statOnly,
       maxLines: maxLines,
       truncated: truncated,
+      totalFileCount: totalFileCount,
+      filesTruncated: filesTruncated,
       files: files
     }
   }
@@ -854,6 +893,138 @@ function barLabel(bakMissing, repoState, driftedCount, schedulerStale, vertical)
   if (repoState === "degraded") return "bak !"
   if (repoState === "drifted" && driftedCount > 0) return "bak " + driftedCount
   return "bak"
+}
+
+function resolveConfigSaveNotice(pendingSeq, pendingKey, event) {
+  const seq = Number(pendingSeq || 0)
+  const key = pendingKey ? String(pendingKey) : ""
+  if (!seq || !isPlainObject(event) || Number(event.seq || 0) !== seq) {
+    return {
+      matched: false,
+      succeeded: false,
+      pendingSaveSeq: seq,
+      pendingSaveKey: key,
+      savedNoticeKey: "",
+      savedNoticeValue: ""
+    }
+  }
+  if (event.ok === true) {
+    return {
+      matched: true,
+      succeeded: true,
+      pendingSaveSeq: 0,
+      pendingSaveKey: "",
+      savedNoticeKey: event.key ? clipText(event.key, 48) : key,
+      savedNoticeValue: event.value === null || event.value === undefined ? "" : clipText(event.value, 64)
+    }
+  }
+  return {
+    matched: true,
+    succeeded: false,
+    pendingSaveSeq: 0,
+    pendingSaveKey: "",
+    savedNoticeKey: "",
+    savedNoticeValue: ""
+  }
+}
+
+function confirmPreviewState(mode, pending, errorCode, lastPreviewContext, tokenExpired) {
+  const expected = mode === "undo" ? "undo" : (mode === "restore" ? "restore" : "")
+  const ctx = isPlainObject(lastPreviewContext) ? lastPreviewContext : null
+  const canRerun = expected !== ""
+    && ctx !== null
+    && ctx.command === expected
+    && (expected === "undo" || (typeof ctx.snapId === "string" && ctx.snapId.trim() !== ""))
+  const code = errorCode ? String(errorCode) : ""
+  if (pending && pending.targetSnapshotId) {
+    return {
+      needsRerunPreview: tokenExpired === true && canRerun,
+      canRerunPreview: canRerun,
+      targetText: "Target snapshot: " + String(pending.targetSnapshotId)
+    }
+  }
+  if (canRerun && code === "TOKEN_EXPIRED") {
+    return {
+      needsRerunPreview: true,
+      canRerunPreview: true,
+      targetText: "Confirmation token expired. Re-run preview to obtain a fresh token."
+    }
+  }
+  if (canRerun && code === "DRIFT_CONFLICT") {
+    return {
+      needsRerunPreview: true,
+      canRerunPreview: true,
+      targetText: "Files changed since preview. Re-run preview to inspect the latest diff."
+    }
+  }
+  if (canRerun && (code === "INVALID_CONFIRM_TOKEN" || code === "MISSING_PREVIEW")) {
+    return {
+      needsRerunPreview: true,
+      canRerunPreview: true,
+      targetText: "Preview unavailable. Re-run preview to obtain a fresh confirm token."
+    }
+  }
+  return {
+    needsRerunPreview: false,
+    canRerunPreview: canRerun,
+    targetText: "Waiting for dry-run preview..."
+  }
+}
+
+function scheduleBackendLabel(backend) {
+  const b = String(backend === undefined || backend === null ? "" : backend).trim()
+  if (b === "systemd-user") return "user-level systemd timer"
+  if (b === "launchd") return "user-level launchd agent"
+  if (b === "task-scheduler") return "Windows Task Scheduler task"
+  if (b) return clipText(b, 32) + " scheduler"
+  return "user-level scheduled backup job"
+}
+
+function snapArgv(label) {
+  const cleanLabel = sanitizeLabel(label)
+  const argv = ["bak", "snap", "--reason", "manual", "--if-changed"]
+  if (cleanLabel) argv.push("--label=" + cleanLabel)
+  argv.push("--json")
+  return argv
+}
+
+function diffArgv(fromRef, toRef, statOnly, pathFilter) {
+  const argv = ["bak", "diff"]
+  if (fromRef) {
+    argv.push(fromRef)
+    if (toRef) argv.push(toRef)
+  }
+  if (pathFilter) argv.push("--path=" + pathFilter)
+  if (statOnly === true) argv.push("--stat")
+  argv.push("--max-lines")
+  argv.push("80")
+  argv.push("--json")
+  return argv
+}
+
+function restorePreviewArgv(snapId, paths) {
+  const argv = ["bak", "restore", snapId]
+  if (Array.isArray(paths)) {
+    for (let i = 0; i < paths.length; i++) {
+      if (validRelPath(paths[i])) argv.push("--path=" + paths[i])
+    }
+  }
+  argv.push("--dry-run")
+  argv.push("--json")
+  return argv
+}
+
+function restoreApplyArgv(snapId, paths, token) {
+  const argv = ["bak", "restore", snapId]
+  if (Array.isArray(paths)) {
+    for (let i = 0; i < paths.length; i++) {
+      if (validRelPath(paths[i])) argv.push("--path=" + paths[i])
+    }
+  }
+  argv.push("--confirm-token")
+  argv.push(token)
+  argv.push("--json")
+  return argv
 }
 
 function ipcStatusPayload(serviceState) {

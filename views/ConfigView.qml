@@ -91,8 +91,10 @@ Column {
   property bool volatileDirty: false
   property string selectedInterval: "30m"
   property bool intervalTouched: false
+  property int pendingSaveSeq: 0
   property string pendingSaveKey: ""
   property string savedNoticeKey: ""
+  property string savedNoticeValue: ""
   property var expandedHooks: ({})
 
   function parseDebounceText(rawText, fallback) {
@@ -169,21 +171,35 @@ Column {
     if (val === (key === "debounce_seconds" ? root.savedDebounce : root.savedVolatileDebounce)) return
     if (key === "debounce_seconds") {
       root.debounceDraft = val
-      root.debounceDirty = false
+      root.debounceDirty = true
     } else if (key === "volatile_debounce_seconds") {
       root.volatileDraft = val
-      root.volatileDirty = false
+      root.volatileDirty = true
     }
-    root.pendingSaveKey = key
     root.savedNoticeKey = ""
-    root.service.setConfigValue(key, val)
+    root.savedNoticeValue = ""
+    const started = root.service.setConfigValue(key, val) === true
+    if (started) {
+      root.pendingSaveSeq = Number(root.service.configSaveSeq || 0)
+      root.pendingSaveKey = key
+    } else {
+      root.pendingSaveSeq = 0
+      root.pendingSaveKey = ""
+    }
   }
 
   function applySymlinkPolicy(policy) {
     if (!root.service || root.controlsDisabled || policy === root.savedSymlinkPolicy) return
-    root.pendingSaveKey = "symlink_policy"
     root.savedNoticeKey = ""
-    root.service.setConfigValue("symlink_policy", policy)
+    root.savedNoticeValue = ""
+    const started = root.service.setConfigValue("symlink_policy", policy) === true
+    if (started) {
+      root.pendingSaveSeq = Number(root.service.configSaveSeq || 0)
+      root.pendingSaveKey = "symlink_policy"
+    } else {
+      root.pendingSaveSeq = 0
+      root.pendingSaveKey = ""
+    }
   }
 
   function toggleHookExpanded(idx) {
@@ -207,18 +223,26 @@ Column {
     enabled: root.service !== null
 
     function onConfigDataChanged() {
-      if (root.pendingSaveKey !== "") {
-        root.savedNoticeKey = root.pendingSaveKey
-        root.pendingSaveKey = ""
-        savedClearTimer.restart()
-      }
       root.syncDrafts()
     }
 
-    function onLastErrorChanged() {
-      if (root.service && root.service.lastError !== "" && root.pendingSaveKey !== "") {
-        root.pendingSaveKey = ""
-        root.savedNoticeKey = ""
+    function onLastConfigSaveChanged() {
+      if (!root.service) return
+      const res = BakModel.resolveConfigSaveNotice(
+        root.pendingSaveSeq,
+        root.pendingSaveKey,
+        root.service.lastConfigSave
+      )
+      if (!res.matched) return
+      root.pendingSaveSeq = res.pendingSaveSeq
+      root.pendingSaveKey = res.pendingSaveKey
+      root.savedNoticeKey = res.savedNoticeKey
+      root.savedNoticeValue = res.savedNoticeValue
+      if (res.succeeded) {
+        if (res.savedNoticeKey === "debounce_seconds") root.debounceDirty = false
+        else if (res.savedNoticeKey === "volatile_debounce_seconds") root.volatileDirty = false
+        root.syncDrafts()
+        savedClearTimer.restart()
       }
     }
   }
@@ -226,7 +250,10 @@ Column {
   Timer {
     id: savedClearTimer
     interval: 3500
-    onTriggered: root.savedNoticeKey = ""
+    onTriggered: {
+      root.savedNoticeKey = ""
+      root.savedNoticeValue = ""
+    }
   }
 
   // bakMissing note.
@@ -469,7 +496,7 @@ Column {
           text: !root.debounceValid
             ? "Enter 1–86400"
             : (root.savedNoticeKey === "debounce_seconds"
-               ? ("Saved (" + root.savedDebounce + "s)")
+               ? ("Saved (" + (root.savedNoticeValue !== "" ? root.savedNoticeValue : String(root.savedDebounce)) + "s)")
                : (root.debounceHasChange
                   ? ("Unsaved · current " + root.savedDebounce + "s")
                   : ("debounce_seconds · 1–86400s · saved " + root.savedDebounce + "s")))
@@ -489,7 +516,10 @@ Column {
         onModified: function(v) {
           root.debounceDraft = root.clampDebounce(v, root.savedDebounce)
           root.debounceDirty = (root.debounceDraft !== root.savedDebounce)
-          if (root.savedNoticeKey === "debounce_seconds") root.savedNoticeKey = ""
+          if (root.savedNoticeKey === "debounce_seconds") {
+            root.savedNoticeKey = ""
+            root.savedNoticeValue = ""
+          }
         }
       }
 
@@ -534,7 +564,7 @@ Column {
           text: !root.volatileValid
             ? "Enter 1–86400"
             : (root.savedNoticeKey === "volatile_debounce_seconds"
-               ? ("Saved (" + root.savedVolatileDebounce + "s)")
+               ? ("Saved (" + (root.savedNoticeValue !== "" ? root.savedNoticeValue : String(root.savedVolatileDebounce)) + "s)")
                : (root.volatileHasChange
                   ? ("Unsaved · current " + root.savedVolatileDebounce + "s")
                   : ("volatile_debounce_seconds · 1–86400s · saved " + root.savedVolatileDebounce + "s")))
@@ -554,7 +584,10 @@ Column {
         onModified: function(v) {
           root.volatileDraft = root.clampDebounce(v, root.savedVolatileDebounce)
           root.volatileDirty = (root.volatileDraft !== root.savedVolatileDebounce)
-          if (root.savedNoticeKey === "volatile_debounce_seconds") root.savedNoticeKey = ""
+          if (root.savedNoticeKey === "volatile_debounce_seconds") {
+            root.savedNoticeKey = ""
+            root.savedNoticeValue = ""
+          }
         }
       }
 
@@ -601,7 +634,7 @@ Column {
         Text {
           visible: root.savedNoticeKey === "symlink_policy"
           textFormat: Text.PlainText
-          text: "Saved"
+          text: root.savedNoticeValue !== "" ? ("Saved (" + root.savedNoticeValue + ")") : "Saved"
           color: Commons.Color.accent
           font.family: Style.font.family
           font.pixelSize: Style.font.caption

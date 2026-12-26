@@ -15,6 +15,7 @@ Column {
 
   signal cancelRequested()
   signal confirmed(string mode)
+  signal rerunPreviewRequested()
 
   property bool credsAckChecked: false
   property double nowMs: Date.now()
@@ -54,6 +55,28 @@ Column {
     }
     return false
   }
+  readonly property string lastErrorCode: root.svcOk ? String(root.service.lastErrorCode || "") : ""
+  readonly property string lastErrorHint: root.svcOk ? String(root.service.lastErrorHint || "") : ""
+  readonly property var previewContext: root.svcOk ? root.service.lastPreviewContext : null
+  readonly property var previewState: BakModel.confirmPreviewState(
+    root.mode,
+    root.pending,
+    root.lastErrorCode,
+    root.previewContext,
+    root.tokenExpired
+  )
+  readonly property bool needsRerunPreview: root.previewState.needsRerunPreview === true
+  readonly property bool canRerunPreview: root.previewState.canRerunPreview === true
+  readonly property string scheduleBackendRaw: {
+    if (root.svcOk && root.service.scheduleData && root.service.scheduleData.backend) {
+      return String(root.service.scheduleData.backend)
+    }
+    if (root.svcOk && root.service.schedulerBackend) {
+      return String(root.service.schedulerBackend)
+    }
+    return ""
+  }
+  readonly property string scheduleBackendLabel: BakModel.scheduleBackendLabel(root.scheduleBackendRaw)
   readonly property bool canConfirm: {
     if (!root.svcOk || root.busy) return false
     if (root.isRestoreOrUndo) return root.pending !== null && root.tokenFormatValid && !root.tokenExpired
@@ -186,14 +209,27 @@ Column {
 
         Text {
           width: parent.width
-          text: root.pending && root.pending.targetSnapshotId
-            ? ("Target snapshot: " + root.pending.targetSnapshotId)
-            : "Waiting for dry-run preview..."
+          text: root.busy && root.pending === null
+            ? "Refreshing dry-run preview..."
+            : root.previewState.targetText
           textFormat: Text.PlainText
-          elide: Text.ElideMiddle
+          wrapMode: root.pending === null ? Text.Wrap : Text.NoWrap
+          elide: root.pending === null ? Text.ElideNone : Text.ElideMiddle
           color: Commons.Color.popups.text
           font.family: Style.font.family
           font.pixelSize: Style.font.bodySmall
+        }
+
+        Button {
+          visible: root.needsRerunPreview && !root.busy
+          text: "Re-run preview"
+          bordered: true
+          fontSize: Style.font.caption
+          horizontalPadding: Style.spacing.md
+          verticalPadding: Style.spacing.xs
+          accent: Commons.Color.warning
+          foreground: Commons.Color.warning
+          onClicked: root.rerunPreviewRequested()
         }
 
         Text {
@@ -461,6 +497,13 @@ Column {
       )
       implicitHeight: ackInner.implicitHeight + Style.spacing.md * 2
       activeFocusOnTab: true
+      Accessible.role: Accessible.CheckBox
+      Accessible.checked: root.credsAckChecked
+      Accessible.name: ackLabel.text
+      Accessible.onPressAction: {
+        ackRow.forceActiveFocus()
+        root.credsAckChecked = !root.credsAckChecked
+      }
       Keys.onSpacePressed: root.credsAckChecked = !root.credsAckChecked
       Keys.onReturnPressed: root.credsAckChecked = !root.credsAckChecked
       Keys.onEnterPressed: root.credsAckChecked = !root.credsAckChecked
@@ -498,6 +541,7 @@ Column {
         }
 
         Text {
+          id: ackLabel
           Layout.fillWidth: true
           Layout.alignment: Qt.AlignVCenter
           wrapMode: Text.Wrap
@@ -514,7 +558,10 @@ Column {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onClicked: root.credsAckChecked = !root.credsAckChecked
+        onClicked: {
+          ackRow.forceActiveFocus()
+          root.credsAckChecked = !root.credsAckChecked
+        }
       }
     }
   }
@@ -545,9 +592,11 @@ Column {
       font.family: Style.font.family
       font.pixelSize: Style.font.bodySmall
       text: root.mode === "schedule-install"
-        ? ("This runs bak schedule install to create or update a user-level systemd timer running every "
+        ? ("This runs bak schedule install to create or update the "
+            + root.scheduleBackendLabel + " running every "
             + root.scheduleInterval + ". No system-wide configuration is modified.")
-        : "This runs bak schedule remove to disable and delete the user-level systemd backup timer. Existing snapshots are kept."
+        : ("This runs bak schedule remove to disable and delete the "
+            + root.scheduleBackendLabel + ". Existing snapshots are kept.")
     }
   }
 
@@ -559,18 +608,37 @@ Column {
     color: Util.alpha(Commons.Color.urgent, 0.12)
     border.color: Util.alpha(Commons.Color.urgent, 0.30)
     border.width: 1
-    implicitHeight: inlineErr.implicitHeight + Style.spacing.sm * 2
+    implicitHeight: inlineErrCol.implicitHeight + Style.spacing.sm * 2
 
-    Text {
-      id: inlineErr
-      anchors.fill: parent
-      anchors.margins: Style.spacing.sm
-      wrapMode: Text.Wrap
-      textFormat: Text.PlainText
-      color: Commons.Color.urgent
-      font.family: Style.font.family
-      font.pixelSize: Style.font.caption
-      text: root.svcOk ? String(root.service.lastError || "") : ""
+    Column {
+      id: inlineErrCol
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.spacing.sm
+      anchors.rightMargin: Style.spacing.sm
+      spacing: Style.space(2)
+
+      Text {
+        width: parent.width
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+        color: Commons.Color.urgent
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+        text: root.svcOk ? String(root.service.lastError || "") : ""
+      }
+
+      Text {
+        visible: root.lastErrorHint !== ""
+        width: parent.width
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+        color: Commons.Color.muted
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+        text: root.lastErrorHint
+      }
     }
   }
 

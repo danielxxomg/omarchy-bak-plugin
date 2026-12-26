@@ -28,6 +28,12 @@ Column {
   readonly property var recentSnapshots: root.svcOk && Array.isArray(root.service.recentSnapshots) ? root.service.recentSnapshots : []
   readonly property var lastSnapshot: root.svcOk ? root.service.lastSnapshot : null
   readonly property var files: root.diff && Array.isArray(root.diff.files) ? root.diff.files : []
+  readonly property int totalFileCount: root.diff && Number.isFinite(Number(root.diff.totalFileCount))
+    ? Math.max(root.files.length, Math.round(Number(root.diff.totalFileCount)))
+    : root.files.length
+  readonly property bool filesTruncated: (root.diff && root.diff.filesTruncated === true)
+    || root.totalFileCount > root.files.length
+  readonly property int hiddenFileCount: Math.max(0, root.totalFileCount - root.files.length)
 
   readonly property string effectiveFrom: {
     if (root.diffFrom !== "") return root.diffFrom
@@ -384,7 +390,9 @@ Column {
       Text {
         id: truncText
         anchors.centerIn: parent
-        text: "Truncated"
+        text: root.filesTruncated && root.hiddenFileCount > 0
+          ? ("+" + root.hiddenFileCount + " more file" + (root.hiddenFileCount === 1 ? "" : "s"))
+          : "Truncated"
         textFormat: Text.PlainText
         color: Commons.Color.warning
         font.family: Style.font.family
@@ -808,6 +816,20 @@ Column {
           }
         }
       }
+    }
+    Text {
+      visible: root.filesTruncated && root.hiddenFileCount > 0
+      width: parent.width
+      topPadding: Style.spacing.sm
+      leftPadding: Style.spacing.xs
+      rightPadding: Style.spacing.xs
+      text: "+" + root.hiddenFileCount + " more file" + (root.hiddenFileCount === 1 ? "" : "s")
+        + " not shown (showing first " + root.files.length + " of " + root.totalFileCount + ")."
+      textFormat: Text.PlainText
+      color: root.subtleText
+      font.family: Style.font.family
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.Wrap
     }
   }
 }

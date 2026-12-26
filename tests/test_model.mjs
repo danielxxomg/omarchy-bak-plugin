@@ -38,7 +38,7 @@ function spawnStub(args, envOverrides = {}) {
 
 // 1. Constants
 assert.equal(BakModel.SCHEMA_VERSION, 1)
-assert.equal(BakModel.MAX_JSON_BYTES, 131072)
+assert.equal(BakModel.MAX_JSON_BYTES, 1048576)
 assert.equal(BakModel.REDACTED_PLACEHOLDER, "[REDACTED: credential file]")
 assert.equal(BakModel.BUILTIN_AGENTS.length, 15)
 assert.ok(BakModel.BUILTIN_AGENTS.includes("omarchy"))
@@ -144,6 +144,52 @@ assert.equal(diff.data.from, "snap_20261225T041812Z_a1b2c3d4")
 assert.equal(diff.data.to, "live")
 assert.equal(diff.data.statOnly, false)
 assert.equal(diff.data.files.length, 7)
+assert.equal(diff.data.totalFileCount, 7)
+assert.equal(diff.data.filesTruncated, false)
+
+// Over 50 diff files must cap files at 50 while surfacing truncation metadata
+const manyDiff = JSON.parse(readFixture("diff.json"))
+manyDiff.data.files = Array.from({ length: 54 }, (_, i) => ({
+  path: `.claude/agents/diff-${i}.md`,
+  agent: "claude",
+  status: "modified",
+  binary: false,
+  redacted: false,
+  size_bytes: 120,
+  sha256_prefix: "abcdef01",
+  hunk: "@@ -1 +1 @@\n-old\n+new",
+  lines_added: 1,
+  lines_removed: 1,
+}))
+const parsedManyDiff = BakModel.parseDiff(JSON.stringify(manyDiff))
+assert.equal(parsedManyDiff.ok, true)
+assert.equal(parsedManyDiff.data.files.length, 50)
+assert.equal(parsedManyDiff.data.totalFileCount, 54)
+assert.equal(parsedManyDiff.data.filesTruncated, true)
+assert.equal(parsedManyDiff.data.truncated, true)
+
+// Large 50-file diff exceeding legacy 128 KiB limit must succeed under 1 MiB cap
+const largeDiff = JSON.parse(readFixture("diff.json"))
+const largeHunkLine = "+" + "a".repeat(200)
+const largeHunk = "@@ -1,20 +1,20 @@\n" + Array.from({ length: 18 }, () => largeHunkLine).join("\n")
+largeDiff.data.files = Array.from({ length: 50 }, (_, i) => ({
+  path: `.claude/prompts/large-${i}.md`,
+  agent: "claude",
+  status: "modified",
+  binary: false,
+  redacted: false,
+  size_bytes: 4000,
+  sha256_prefix: "abcdef01",
+  hunk: largeHunk,
+  lines_added: 18,
+  lines_removed: 0,
+}))
+const largeDiffRaw = JSON.stringify(largeDiff)
+assert.ok(largeDiffRaw.length > 131072 && largeDiffRaw.length < BakModel.MAX_JSON_BYTES)
+const parsedLargeDiff = BakModel.parseDiff(largeDiffRaw)
+assert.equal(parsedLargeDiff.ok, true)
+assert.equal(parsedLargeDiff.data.files.length, 50)
+assert.equal(parsedLargeDiff.data.filesTruncated, false)
 
 const authEntry = diff.data.files.find((f) => f.path === ".codex/auth.json")
 assert.ok(authEntry)
@@ -430,11 +476,119 @@ assert.equal(errTok.error.retryable, true)
 
 assert.equal(BakModel.parseStatus("").error.code, "EMPTY_OUTPUT")
 assert.equal(BakModel.parseStatus("{not-json").error.code, "INVALID_JSON")
-assert.equal(BakModel.parseStatus("x".repeat(BakModel.MAX_JSON_BYTES + 10)).error.code, "RESPONSE_TOO_LARGE")
+const tooLargeRes = BakModel.parseStatus("x".repeat(BakModel.MAX_JSON_BYTES + 1))
+assert.equal(tooLargeRes.error.code, "RESPONSE_TOO_LARGE")
+assert.ok(tooLargeRes.error.message.includes("1.00 MiB"))
+const tooLargeDiffRes = BakModel.parseDiff("x".repeat(BakModel.MAX_JSON_BYTES + 1))
+assert.equal(tooLargeDiffRes.error.code, "RESPONSE_TOO_LARGE")
+assert.ok(tooLargeDiffRes.error.hint.length > 0)
+
+// UTF-8 byte accounting (ASCII, 2-byte, 3-byte, 4-byte surrogate pair, lone surrogate)
+assert.equal(BakModel.utf8ByteLength("abc"), 3)
+assert.equal(BakModel.utf8ByteLength("é"), 2)
+assert.equal(BakModel.utf8ByteLength("中"), 3)
+assert.equal(BakModel.utf8ByteLength("😀"), 4)
+assert.equal(BakModel.utf8ByteLength("\ud800"), 3)
+assert.ok(BakModel.utf8ByteLength("😀".repeat(20), 10) > 10)
+
+// Multibyte envelope exactly at MAX_JSON_BYTES UTF-8 succeeds; +2 bytes fails
+const mbBase = JSON.stringify({
+  schema_version: 1,
+  ok: true,
+  command: "status",
+  data: { pad: "" },
+})
+const mbPrefix = mbBase.slice(0, -3)
+const mbSuffix = "\"}}"
+let mbRemaining = BakModel.MAX_JSON_BYTES - BakModel.utf8ByteLength(mbPrefix + mbSuffix)
+const mbSpacer = mbRemaining % 2 === 1 ? " " : ""
+mbRemaining -= mbSpacer.length
+assert.equal(mbRemaining % 2, 0)
+const mbExact = mbPrefix + mbSpacer + "é".repeat(mbRemaining / 2) + mbSuffix
+assert.ok(mbExact.length < BakModel.MAX_JSON_BYTES)
+assert.equal(BakModel.utf8ByteLength(mbExact), BakModel.MAX_JSON_BYTES)
+assert.equal(BakModel.parseEnvelope(mbExact, "status").ok, true)
+const mbOver = mbPrefix + mbSpacer + "é".repeat(mbRemaining / 2 + 1) + mbSuffix
+assert.ok(mbOver.length < BakModel.MAX_JSON_BYTES)
+assert.equal(BakModel.utf8ByteLength(mbOver), BakModel.MAX_JSON_BYTES + 2)
+assert.equal(BakModel.parseEnvelope(mbOver, "status").error.code, "RESPONSE_TOO_LARGE")
 assert.equal(
   BakModel.parseStatus(JSON.stringify({ schema_version: 2, ok: true, command: "status", data: {} })).error.code,
   "SCHEMA_MISMATCH"
 )
+
+// 11b. Config save notice matching (ignores config-show / stale seq, surfaces returned value)
+assert.deepEqual(
+  { ...BakModel.resolveConfigSaveNotice(2, "debounce_seconds", null) },
+  { matched: false, succeeded: false, pendingSaveSeq: 2, pendingSaveKey: "debounce_seconds", savedNoticeKey: "", savedNoticeValue: "" }
+)
+assert.deepEqual(
+  { ...BakModel.resolveConfigSaveNotice(2, "debounce_seconds", { seq: 1, ok: true, key: "debounce_seconds", value: "60" }) },
+  { matched: false, succeeded: false, pendingSaveSeq: 2, pendingSaveKey: "debounce_seconds", savedNoticeKey: "", savedNoticeValue: "" }
+)
+assert.deepEqual(
+  { ...BakModel.resolveConfigSaveNotice(2, "debounce_seconds", { seq: 2, ok: false, key: "debounce_seconds", value: "" }) },
+  { matched: true, succeeded: false, pendingSaveSeq: 0, pendingSaveKey: "", savedNoticeKey: "", savedNoticeValue: "" }
+)
+assert.deepEqual(
+  { ...BakModel.resolveConfigSaveNotice(2, "debounce_seconds", { seq: 2, ok: true, key: "debounce_seconds", value: "120" }) },
+  { matched: true, succeeded: true, pendingSaveSeq: 0, pendingSaveKey: "", savedNoticeKey: "debounce_seconds", savedNoticeValue: "120" }
+)
+
+// 11c. Confirm overlay retry state & schedule backend labels
+const validPreviewObj = { targetSnapshotId: "snap_20261225T041812Z_a1b2c3d4", confirmToken: "ctok_0123456789abcdef" }
+const stateValid = BakModel.confirmPreviewState("restore", validPreviewObj, "", { command: "restore", snapId: "snap_a", paths: [] }, false)
+assert.equal(stateValid.needsRerunPreview, false)
+assert.equal(stateValid.canRerunPreview, true)
+assert.equal(stateValid.targetText, "Target snapshot: snap_20261225T041812Z_a1b2c3d4")
+
+const stateTokenExpired = BakModel.confirmPreviewState("restore", null, "TOKEN_EXPIRED", { command: "restore", snapId: "snap_a", paths: [".claude/settings.json"] }, false)
+assert.equal(stateTokenExpired.needsRerunPreview, true)
+assert.equal(stateTokenExpired.canRerunPreview, true)
+assert.match(stateTokenExpired.targetText, /expired/i)
+
+const stateDrift = BakModel.confirmPreviewState("undo", null, "DRIFT_CONFLICT", { command: "undo", snapId: "", paths: [] }, false)
+assert.equal(stateDrift.needsRerunPreview, true)
+assert.equal(stateDrift.canRerunPreview, true)
+assert.match(stateDrift.targetText, /changed/i)
+
+const stateLocalExpired = BakModel.confirmPreviewState("restore", validPreviewObj, "", { command: "restore", snapId: "snap_a", paths: [] }, true)
+assert.equal(stateLocalExpired.needsRerunPreview, true)
+assert.equal(stateLocalExpired.canRerunPreview, true)
+
+const stateNoCtx = BakModel.confirmPreviewState("restore", null, "TOKEN_EXPIRED", null, false)
+assert.equal(stateNoCtx.needsRerunPreview, false)
+assert.equal(stateNoCtx.canRerunPreview, false)
+assert.equal(stateNoCtx.targetText, "Waiting for dry-run preview...")
+
+const stateMissingSnapId = BakModel.confirmPreviewState("restore", null, "TOKEN_EXPIRED", { command: "restore", snapId: "", paths: [] }, false)
+assert.equal(stateMissingSnapId.canRerunPreview, false)
+
+const stateMismatchCmd = BakModel.confirmPreviewState("restore", null, "DRIFT_CONFLICT", { command: "undo", snapId: "", paths: [] }, false)
+assert.equal(stateMismatchCmd.canRerunPreview, false)
+
+assert.equal(BakModel.scheduleBackendLabel("systemd-user"), "user-level systemd timer")
+assert.equal(BakModel.scheduleBackendLabel("launchd"), "user-level launchd agent")
+assert.equal(BakModel.scheduleBackendLabel("task-scheduler"), "Windows Task Scheduler task")
+assert.equal(BakModel.scheduleBackendLabel("cron"), "cron scheduler")
+assert.equal(BakModel.scheduleBackendLabel(""), "user-level scheduled backup job")
+
+// 11d. Attached --label= and --path= argv builders (leading-hyphen safety)
+assert.deepEqual(Array.from(BakModel.snapArgv("-hotfix")), [
+  "bak", "snap", "--reason", "manual", "--if-changed", "--label=-hotfix", "--json",
+])
+assert.deepEqual(Array.from(BakModel.snapArgv("   ")), [
+  "bak", "snap", "--reason", "manual", "--if-changed", "--json",
+])
+assert.deepEqual(Array.from(BakModel.diffArgv("snap_a", "snap_b", true, "-weird.json")), [
+  "bak", "diff", "snap_a", "snap_b", "--path=-weird.json", "--stat", "--max-lines", "80", "--json",
+])
+assert.deepEqual(Array.from(BakModel.restorePreviewArgv("snap_a", ["-a.json", "b.json"])), [
+  "bak", "restore", "snap_a", "--path=-a.json", "--path=b.json", "--dry-run", "--json",
+])
+assert.deepEqual(Array.from(BakModel.restoreApplyArgv("snap_a", ["-a.json"], "ctok_0123456789abcdef")), [
+  "bak", "restore", "snap_a", "--path=-a.json", "--confirm-token", "ctok_0123456789abcdef", "--json",
+])
 
 // 12. IPC payload exposes zero tokens/secrets/paths and preserves JSON key "state"
 const ipcJson = JSON.parse(
@@ -524,6 +678,16 @@ try {
   assert.equal(up.data.targetSnapshotId, ra.data.safetySnapshotId)
   const ua = BakModel.parseRestore(runStub(["undo", "--confirm-token", up.data.confirmToken, "--json"], env), "undo")
   assert.equal(ua.data.phase, "applied")
+
+  // Attached --label= and --path= work with leading-hyphen values in stub
+  const sHyphen = BakModel.parseSnap(runStub(["snap", "--label=-hotfix", "--json"], env))
+  assert.equal(sHyphen.ok, true)
+  const listHyphen = BakModel.parseList(runStub(["list", "--limit", "1", "--json"], env), 1)
+  assert.equal(listHyphen.data.snapshots[0].label, "-hotfix")
+  const diffHyphen = BakModel.parseDiff(runStub(["diff", "--path=-weird.json", "--json"], env))
+  assert.equal(diffHyphen.ok, true)
+  const prevHyphen = BakModel.parseRestore(runStub(["restore", "--path=-weird.json", "--dry-run", "--json"], env), "restore")
+  assert.equal(prevHyphen.ok, true)
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true })
 }

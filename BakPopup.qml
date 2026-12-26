@@ -40,9 +40,8 @@ PopupCard {
   }
   readonly property bool diffDropdownOpen: root.activeView === "diff"
     && Boolean(diffLoader.item && diffLoader.item.dropdownOpen === true)
-  readonly property bool suppressToastError: root.svcOk
-    && root.service.bakMissing === true
-    && root.activeView === "overview"
+  readonly property bool suppressToastError: root.activeView === "confirm"
+    || (root.svcOk && root.service.bakMissing === true && root.activeView === "overview")
 
   readonly property var tabItems: [
     {
@@ -570,6 +569,14 @@ PopupCard {
               scheduleInterval: root.pendingScheduleInterval
               onCancelRequested: root.exitConfirm()
               onConfirmed: function(mode) { root.handleConfirmedAction(mode) }
+              onRerunPreviewRequested: {
+                if (root.svcOk && root.service.lastPreviewContext && root.service.lastPreviewContext.command) {
+                  const cmd = String(root.service.lastPreviewContext.command)
+                  root._lastPreviewKind = cmd
+                  root._lastRetryKind = cmd + "-preview"
+                  root.service.rerunPreview()
+                }
+              }
             }
 
             Connections {
