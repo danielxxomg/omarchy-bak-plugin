@@ -34,24 +34,24 @@ PopupCard {
     }
   }
 
-  Connections {
-    target: root.service
-    function onUndoPreviewChanged() {
-      if (root.open && root.service && root.service.undoPreview) {
-        root.viewMode = "undo-confirm"
-      }
-    }
-    function onDiffResultChanged() {
-      if (root.open && root.service && root.service.diffResult && root.viewMode === "diff") {
-        // View already active; bindings refresh automatically.
-      }
-    }
-  }
-
   Column {
     id: bodyCol
     width: parent ? parent.width : Style.space(332)
     spacing: Style.spacing.md
+
+    Connections {
+      target: root.service
+      function onUndoPreviewChanged() {
+        if (root.open && root.service && root.service.undoPreview) {
+          root.viewMode = "undo-confirm"
+        }
+      }
+      function onDiffResultChanged() {
+        if (root.open && root.service && root.service.diffResult && root.viewMode === "diff") {
+          // View already active; bindings refresh automatically.
+        }
+      }
+    }
 
     // Header
     RowLayout {

@@ -23,13 +23,27 @@ BarWidget {
   readonly property string tooltipSummary: {
     if (!serviceAvailable) return "bak: service unavailable"
     var parts = ["bak: " + BakModel.statusSummary(bakService)]
+    if (bakService.busy === true) parts.push("working...")
+    else if (bakService.lastError) parts.push(String(bakService.lastError))
+    else if (bakService.lastNotice) parts.push(String(bakService.lastNotice))
     if (schedulerStale) parts.push("scheduler heartbeat stale")
     if (includeCredentials) parts.push("CREDS ON (local snapshots include credentials)")
     parts.push("Left-click: panel · Right-click: snap now · Middle-click: refresh")
     return parts.join(" · ")
   }
 
+  function ensurePopupLoaded() {
+    if (!root.bar || popupLoader.status !== Loader.Null) return
+    popupLoader.setSource(Qt.resolvedUrl("BakPopup.qml"), {
+      anchorItem: root,
+      bar: root.bar,
+      owner: root,
+      service: root.bakService
+    })
+  }
+
   function open() {
+    root.ensurePopupLoaded()
     if (!popupLoader.item) return
     popupLoader.item.open = true
     if (root.bakService) root.bakService.refresh()
@@ -68,9 +82,15 @@ BarWidget {
     }
   }
 
-  onBakServiceChanged: syncSettingsToService()
+  onBakServiceChanged: {
+    syncSettingsToService()
+    if (popupLoader.item) popupLoader.item.service = root.bakService
+  }
   onSettingsChanged: syncSettingsToService()
-  Component.onCompleted: syncSettingsToService()
+  Component.onCompleted: {
+    syncSettingsToService()
+    ensurePopupLoaded()
+  }
 
   implicitWidth: row.implicitWidth
   implicitHeight: barSize
@@ -170,28 +190,14 @@ BarWidget {
 
   Loader {
     id: popupLoader
-    active: root.bar !== null
-    source: "BakPopup.qml"
-    onLoaded: {
-      if (!item) return
-      item.anchorItem = root
-      item.bar = root.bar
-      item.owner = root
-      item.service = root.bakService
-    }
   }
 
   onBarChanged: {
+    if (!root.bar) return
+    ensurePopupLoaded()
     if (popupLoader.item) {
       popupLoader.item.bar = root.bar
       popupLoader.item.anchorItem = root
-    }
-  }
-
-  Connections {
-    target: root
-    function onBakServiceChanged() {
-      if (popupLoader.item) popupLoader.item.service = root.bakService
     }
   }
 }
