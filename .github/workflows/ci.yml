@@ -109,6 +109,7 @@ jobs:
             --min-lines 8 \
             --min-tokens 50 \
             --reporters console \
+            --format javascript \
             --formats-exts "javascript:js,qml" \
             --threshold 3 \
             --ignore "**/.git/**,**/node_modules/**,**/tests/**" \
