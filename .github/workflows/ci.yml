@@ -6,6 +6,10 @@ on:
     tags: ["v*"]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -36,5 +40,7 @@ jobs:
           print("PASS: JSON syntax checks")
           PY
 
+      # tests/run runs Qt 6 qmllint automatically when installed with Omarchy shell;
+      # ubuntu-latest lacks Qt 6 and /usr/share/omarchy/shell without heavy setup.
       - name: Run plugin verification suite
         run: ./tests/run
