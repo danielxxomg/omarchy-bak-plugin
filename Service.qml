@@ -1,6 +1,6 @@
 import QtQuick
-import Quickshell.Io
 import qs.Commons
+import "components"
 import "BakParsers.js" as BakParsers
 import "BakPresenters.js" as BakPresenters
 
@@ -97,11 +97,6 @@ Item {
   property bool _inFinish: false
   property bool _alive: true
   property bool _destroyed: false
-  property string _stderrText: ""
-  property string _stdoutText: ""
-  property bool _timedOut: false
-  property bool _procStarted: false
-  property bool _exitHandled: false
 
   readonly property int _maxQueueSize: 12
 
@@ -177,16 +172,15 @@ Item {
     root._activeGeneration = root._generation
     root._activeCommand = commandName
     root._activeMeta = meta || null
-    root._stdoutText = ""
-    root._stderrText = ""
-    root._timedOut = false
-    root._procStarted = false
-    root._exitHandled = false
     root.busy = true
     root.activeOperation = commandName
-    bakProc.command = argv
-    bakProc.running = true
-    watchdogTimer.restart()
+    if (!cliRunner.start(argv, root.commandTimeoutMs)) {
+      root._activeCommand = ""
+      root._activeMeta = null
+      root.activeOperation = ""
+      root.busy = false
+      return false
+    }
     return true
   }
 
@@ -195,7 +189,7 @@ Item {
     const readOnly = root._isReadOnlyOp(commandName)
     const argvKey = JSON.stringify(argv)
 
-    if (!bakProc.running && !root._inFinish && root._queue.length === 0) {
+    if (!cliRunner.running && !root._inFinish && root._queue.length === 0) {
       return root._startCommand(commandName, argv, meta)
     }
 
@@ -238,14 +232,14 @@ Item {
     })
     root._queue = nextQueue
 
-    if (!bakProc.running && !root._inFinish) {
+    if (!cliRunner.running && !root._inFinish) {
       Qt.callLater(root._drainQueue)
     }
     return true
   }
 
   function _drainQueue() {
-    if (root._destroyed || !root._alive || bakProc.running || root._inFinish) return
+    if (root._destroyed || !root._alive || cliRunner.running || root._inFinish) return
     if (root._queue.length === 0) return
     const nextQueue = root._queue.slice()
     const item = nextQueue.shift()
@@ -293,15 +287,284 @@ Item {
     root._setError(message, code || ("EXIT_" + exitCode), hint, retryable, cmd)
   }
 
-  function _finishCommand(exitCode, exitStatus, stdoutText, stderrText, timedOut) {
-    watchdogTimer.stop()
+  function _markStatusOrListFailure(cmd) {
+    if (cmd === "status") {
+      root.loading = false
+      root.repoState = "error"
+    }
+    if (cmd === "list") root.listLoadingMore = false
+  }
+
+  function _handleAbort(cmd, meta, exitCode, exitStatus, stdoutText, timedOut, procStarted, droppedExit) {
+    if (timedOut) {
+      if (cmd === "config-set") root._recordConfigSaveFailure(meta)
+      root._markStatusOrListFailure(cmd)
+      root._setError("bak " + cmd + " timed out", "TIMEOUT", droppedExit ? "" : "Retry after checking disk or lock state.", true, cmd)
+      return true
+    }
+    if (exitCode === 127 || (!procStarted && exitCode !== 0 && !String(stdoutText || "").trim())) {
+      if (cmd === "config-set") root._recordConfigSaveFailure(meta)
+      root._settleMissing(cmd)
+      return true
+    }
+    if (droppedExit || (exitStatus !== undefined && exitStatus !== 0)) {
+      root.bakMissing = false
+      if (cmd === "config-set") root._recordConfigSaveFailure(meta)
+      root._markStatusOrListFailure(cmd)
+      const msg = droppedExit
+        ? ("bak " + cmd + " exited unexpectedly")
+        : ("bak " + cmd + " terminated abnormally")
+      root._setError(msg, "ABNORMAL_EXIT", "", true, cmd)
+      return true
+    }
+    return false
+  }
+
+  function _applyStatus(cmd, exitCode, stdoutText, stderrText) {
+    root.loading = false
+    const st = BakParsers.parseStatus(stdoutText)
+    if (!st.ok) {
+      root.repoState = "error"
+      root._handleCliError(cmd, st.error, exitCode, stderrText, "")
+      return
+    }
+    root.bakMissing = false
+    root._clearErrorFor("status")
+    root.repoState = st.data.state
+    root.driftedCount = st.data.driftedCount
+    root.trackedAgents = st.data.trackedAgents
+    root.lastSnapshot = st.data.lastSnapshot
+    root.schedulerInstalled = st.data.schedulerInstalled
+    if (st.data.schedulerEnabled !== null) {
+      root.schedulerEnabled = st.data.schedulerEnabled
+    } else if (!st.data.schedulerInstalled) {
+      root.schedulerEnabled = false
+    } else if (!root.scheduleData || !root.scheduleData.loaded) {
+      root.schedulerEnabled = null
+    }
+    root.schedulerBackend = st.data.schedulerBackend
+    root.schedulerIntervalSeconds = st.data.schedulerIntervalSeconds
+    root.schedulerLastRunAt = st.data.schedulerLastRunAt
+    root.schedulerStale = st.data.schedulerStale
+    root.includeCredentials = st.data.includeCredentials
+    root.includeCredentialsEnabledAt = st.data.includeCredentialsEnabledAt
+    root.storeMode = st.data.storeMode
+    root.statusWarnings = st.warnings
+    root.lastRefreshedAt = new Date().toISOString()
+
+    if (st.data.state === "uninitialized") {
+      root.recentSnapshots = []
+      root.listNextCursor = ""
+      root.listLoadingMore = false
+    } else {
+      root.refreshHistory(root.listAgentFilter, false)
+    }
+  }
+
+  function _applyList(cmd, meta, exitCode, stdoutText, stderrText) {
+    const isAppend = Boolean(meta && meta.append)
+    root.listLoadingMore = false
+    const limit = Math.max(1, Math.min(50, Math.round(Number(root.recentLimit) || 10)))
+    const listRes = BakParsers.parseList(stdoutText, limit)
+    if (!listRes.ok) {
+      root._handleCliError(cmd, listRes.error, exitCode, stderrText, "")
+      return
+    }
+    root._clearErrorFor("list")
+    if (isAppend) {
+      const merged = root.recentSnapshots.slice()
+      const seen = {}
+      for (let i = 0; i < merged.length; i++) seen[merged[i].id] = true
+      for (let j = 0; j < listRes.data.snapshots.length; j++) {
+        const snap = listRes.data.snapshots[j]
+        if (!seen[snap.id]) merged.push(snap)
+      }
+      root.recentSnapshots = merged
+    } else {
+      root.recentSnapshots = listRes.data.snapshots
+    }
+    root.listNextCursor = listRes.data.nextCursor
+  }
+
+  function _applySnap(cmd, exitCode, stdoutText, stderrText) {
+    const snapRes = BakParsers.parseSnap(stdoutText)
+    if (!snapRes.ok) {
+      root._handleCliError(cmd, snapRes.error, exitCode, stderrText, "")
+      return
+    }
+    root._clearErrorFor(cmd)
+    root.pendingAction = null
+    root.lastPreviewContext = null
+    root._setNotice(
+      snapRes.data.created
+        ? ("Snapshot created: " + snapRes.data.snapshotId)
+        : "No changes since last snapshot"
+    )
+    root.refresh()
+  }
+
+  function _applyDiff(cmd, exitCode, stdoutText, stderrText) {
+    const diffRes = BakParsers.parseDiff(stdoutText)
+    if (!diffRes.ok) {
+      root._handleCliError(cmd, diffRes.error, exitCode, stderrText, "")
+      return
+    }
+    root._clearErrorFor(cmd)
+    root.diffResult = diffRes.data
+  }
+
+  function _applyPreview(cmd, meta, exitCode, stdoutText, stderrText) {
+    const expected = cmd === "restore-preview" ? "restore" : "undo"
+    const previewRes = BakParsers.parseRestore(stdoutText, expected)
+    if (!previewRes.ok) {
+      root.pendingAction = null
+      root._handleCliError(cmd, previewRes.error, exitCode, stderrText, "")
+      return
+    }
+    root._clearErrorFor(cmd)
+    root.pendingAction = Object.assign({}, previewRes.data, {
+      command: expected,
+      requestedPaths: meta && Array.isArray(meta.paths) ? meta.paths.slice() : []
+    })
+  }
+
+  function _applyRestoreResult(cmd, exitCode, stdoutText, stderrText) {
+    const expectedApply = cmd === "restore-apply" ? "restore" : "undo"
+    const applyRes = BakParsers.parseRestore(stdoutText, expectedApply)
+    if (!applyRes.ok) {
+      root._handleCliError(cmd, applyRes.error, exitCode, stderrText, "Re-run preview before applying.")
+      return
+    }
+    root._clearErrorFor(cmd)
+    root.pendingAction = null
+    root.lastPreviewContext = null
+    const safety = applyRes.data.safetySnapshotId ? (" · safety: " + applyRes.data.safetySnapshotId) : ""
+    root._setNotice("Restored " + applyRes.data.restoredCount + " file(s)" + safety)
+    root.refresh()
+  }
+
+  function _applyDoctor(cmd, exitCode, stdoutText, stderrText) {
+    const docRes = BakParsers.parseDoctor(stdoutText)
+    if (!docRes.ok) {
+      root._handleCliError(cmd, docRes.error, exitCode, stderrText, "")
+      return
+    }
+    root._clearErrorFor(cmd)
+    root.doctorResult = docRes.data
+  }
+
+  function _applyConfigShow(cmd, exitCode, stdoutText, stderrText) {
+    const cfgRes = BakParsers.parseConfig(stdoutText)
+    if (!cfgRes.ok) {
+      root._handleCliError(cmd, cfgRes.error, exitCode, stderrText, "")
+      return
+    }
+    root._clearErrorFor(cmd)
+    root.configData = Object.assign({ loaded: true }, cfgRes.data)
+    root.includeCredentials = cfgRes.data.includeCredentials
+    root.includeCredentialsEnabledAt = cfgRes.data.includeCredentialsEnabledAt
+  }
+
+  function _applyConfigSet(cmd, meta, exitCode, stdoutText, stderrText) {
+    const setRes = BakParsers.parseConfig(stdoutText)
+    if (!setRes.ok) {
+      root._recordConfigSaveFailure(meta)
+      root._handleCliError(cmd, setRes.error, exitCode, stderrText, "")
+      return
+    }
+    root._clearErrorFor(cmd)
+    const savedKey = setRes.data.key || (meta && meta.key ? String(meta.key) : "")
+    const savedVal = setRes.data.value !== "" ? String(setRes.data.value)
+      : (savedKey === "debounce_seconds" ? String(setRes.data.debounceSeconds)
+        : (savedKey === "volatile_debounce_seconds" ? String(setRes.data.volatileDebounceSeconds)
+          : (savedKey === "symlink_policy" ? String(setRes.data.symlinkPolicy) : "")))
+    root.configData = Object.assign({ loaded: true }, setRes.data)
+    root.lastConfigSave = {
+      seq: meta && Number(meta.requestSeq || 0) > 0 ? Number(meta.requestSeq) : root.configSaveSeq,
+      ok: true,
+      key: savedKey,
+      value: savedVal
+    }
+    root._setNotice("Updated " + (savedKey || "setting") + (savedVal ? (" = " + savedVal) : ""))
+  }
+
+  function _applyConfigCreds(cmd, exitCode, stdoutText, stderrText) {
+    const credsRes = BakParsers.parseConfig(stdoutText)
+    if (!credsRes.ok) {
+      root._handleCliError(cmd, credsRes.error, exitCode, stderrText, "")
+      return
+    }
+    root._clearErrorFor(cmd)
+    root.configData = Object.assign({ loaded: true }, credsRes.data)
+    root.includeCredentials = credsRes.data.includeCredentials
+    root.includeCredentialsEnabledAt = credsRes.data.includeCredentialsEnabledAt
+    root._setNotice(
+      credsRes.data.includeCredentials
+        ? "Credential inclusion enabled for local snapshots"
+        : "Credential inclusion disabled (default)"
+    )
+    root.refresh()
+  }
+
+  function _applySchedule(cmd, exitCode, stdoutText, stderrText) {
+    const schRes = BakParsers.parseSchedule(stdoutText)
+    if (!schRes.ok) {
+      root._handleCliError(cmd, schRes.error, exitCode, stderrText, "")
+      return
+    }
+    root._clearErrorFor(cmd)
+    root.scheduleData = Object.assign({ loaded: true }, schRes.data)
+    root.schedulerInstalled = schRes.data.installed
+    if (schRes.data.enabled !== null) {
+      root.schedulerEnabled = schRes.data.enabled
+    } else if (!schRes.data.installed) {
+      root.schedulerEnabled = false
+    } else {
+      root.schedulerEnabled = null
+    }
+    root.schedulerBackend = schRes.data.backend
+    root.schedulerIntervalSeconds = schRes.data.intervalSeconds
+    if (cmd === "schedule-install") {
+      root._setNotice("Scheduled backup timer installed")
+      root.refresh()
+    } else if (cmd === "schedule-remove") {
+      root._setNotice("Scheduled backup timer removed")
+      root.refresh()
+    }
+  }
+
+  function _applyHookStatus(cmd, exitCode, stdoutText, stderrText) {
+    const hookRes = BakParsers.parseHookStatus(stdoutText)
+    if (!hookRes.ok) {
+      root._handleCliError(cmd, hookRes.error, exitCode, stderrText, "")
+      return
+    }
+    root._clearErrorFor(cmd)
+    root.hookData = Object.assign({ loaded: true }, hookRes.data)
+  }
+
+  function _dispatchCommand(cmd, meta, exitCode, stdoutText, stderrText) {
+    if (cmd === "status") { root._applyStatus(cmd, exitCode, stdoutText, stderrText); return }
+    if (cmd === "list") { root._applyList(cmd, meta, exitCode, stdoutText, stderrText); return }
+    if (cmd === "snap") { root._applySnap(cmd, exitCode, stdoutText, stderrText); return }
+    if (cmd === "diff") { root._applyDiff(cmd, exitCode, stdoutText, stderrText); return }
+    if (cmd === "restore-preview" || cmd === "undo-preview") { root._applyPreview(cmd, meta, exitCode, stdoutText, stderrText); return }
+    if (cmd === "restore-apply" || cmd === "undo-apply") { root._applyRestoreResult(cmd, exitCode, stdoutText, stderrText); return }
+    if (cmd === "doctor") { root._applyDoctor(cmd, exitCode, stdoutText, stderrText); return }
+    if (cmd === "config-show") { root._applyConfigShow(cmd, exitCode, stdoutText, stderrText); return }
+    if (cmd === "config-set") { root._applyConfigSet(cmd, meta, exitCode, stdoutText, stderrText); return }
+    if (cmd === "config-creds") { root._applyConfigCreds(cmd, exitCode, stdoutText, stderrText); return }
+    if (cmd === "schedule-status" || cmd === "schedule-install" || cmd === "schedule-remove") { root._applySchedule(cmd, exitCode, stdoutText, stderrText); return }
+    if (cmd === "hook-status") { root._applyHookStatus(cmd, exitCode, stdoutText, stderrText); return }
+    if (exitCode !== 0) root._handleCliError(cmd, null, exitCode, stderrText, "")
+  }
+
+  function _finishCommand(exitCode, exitStatus, stdoutText, stderrText, timedOut, procStarted, droppedExit) {
     const cmd = root._activeCommand
     const gen = root._activeGeneration
     const meta = root._activeMeta
-    const started = root._procStarted
     root._activeCommand = ""
     root._activeMeta = null
-    root._procStarted = false
 
     if (root._destroyed || !root._alive || gen !== root._generation) {
       root.activeOperation = ""
@@ -311,273 +574,8 @@ Item {
 
     root._inFinish = true
     try {
-      if (timedOut) {
-        if (cmd === "status") {
-          root.loading = false
-          root.repoState = "error"
-        }
-        if (cmd === "list") root.listLoadingMore = false
-        if (cmd === "config-set") root._recordConfigSaveFailure(meta)
-        root._setError("bak " + cmd + " timed out", "TIMEOUT", "Retry after checking disk or lock state.", true, cmd)
-        return
-      }
-
-      if (exitCode === 127 || (!started && exitCode !== 0 && !String(stdoutText || "").trim())) {
-        if (cmd === "config-set") root._recordConfigSaveFailure(meta)
-        root._settleMissing(cmd)
-        return
-      }
-
-      if (exitStatus !== undefined && exitStatus !== 0) {
-        root.bakMissing = false
-        if (cmd === "status") {
-          root.loading = false
-          root.repoState = "error"
-        }
-        if (cmd === "list") root.listLoadingMore = false
-        if (cmd === "config-set") root._recordConfigSaveFailure(meta)
-        root._setError("bak " + cmd + " terminated abnormally", "ABNORMAL_EXIT", "", true, cmd)
-        return
-      }
-
-      if (cmd === "status") {
-        root.loading = false
-        const st = BakParsers.parseStatus(stdoutText)
-        if (!st.ok) {
-          root.repoState = "error"
-          root._handleCliError(cmd, st.error, exitCode, stderrText, "")
-          return
-        }
-        root.bakMissing = false
-        root._clearErrorFor("status")
-        root.repoState = st.data.state
-        root.driftedCount = st.data.driftedCount
-        root.trackedAgents = st.data.trackedAgents
-        root.lastSnapshot = st.data.lastSnapshot
-        root.schedulerInstalled = st.data.schedulerInstalled
-        if (st.data.schedulerEnabled !== null) {
-          root.schedulerEnabled = st.data.schedulerEnabled
-        } else if (!st.data.schedulerInstalled) {
-          root.schedulerEnabled = false
-        } else if (!root.scheduleData || !root.scheduleData.loaded) {
-          root.schedulerEnabled = null
-        }
-        root.schedulerBackend = st.data.schedulerBackend
-        root.schedulerIntervalSeconds = st.data.schedulerIntervalSeconds
-        root.schedulerLastRunAt = st.data.schedulerLastRunAt
-        root.schedulerStale = st.data.schedulerStale
-        root.includeCredentials = st.data.includeCredentials
-        root.includeCredentialsEnabledAt = st.data.includeCredentialsEnabledAt
-        root.storeMode = st.data.storeMode
-        root.statusWarnings = st.warnings
-        root.lastRefreshedAt = new Date().toISOString()
-
-        if (st.data.state === "uninitialized") {
-          root.recentSnapshots = []
-          root.listNextCursor = ""
-          root.listLoadingMore = false
-        } else {
-          root.refreshHistory(root.listAgentFilter, false)
-        }
-        return
-      }
-
-      if (cmd === "list") {
-        const isAppend = Boolean(meta && meta.append)
-        root.listLoadingMore = false
-        const limit = Math.max(1, Math.min(50, Math.round(Number(root.recentLimit) || 10)))
-        const listRes = BakParsers.parseList(stdoutText, limit)
-        if (!listRes.ok) {
-          root._handleCliError(cmd, listRes.error, exitCode, stderrText, "")
-          return
-        }
-        root._clearErrorFor("list")
-        if (isAppend) {
-          const merged = root.recentSnapshots.slice()
-          const seen = {}
-          for (let i = 0; i < merged.length; i++) seen[merged[i].id] = true
-          for (let j = 0; j < listRes.data.snapshots.length; j++) {
-            const snap = listRes.data.snapshots[j]
-            if (!seen[snap.id]) merged.push(snap)
-          }
-          root.recentSnapshots = merged
-        } else {
-          root.recentSnapshots = listRes.data.snapshots
-        }
-        root.listNextCursor = listRes.data.nextCursor
-        return
-      }
-
-      if (cmd === "snap") {
-        const snapRes = BakParsers.parseSnap(stdoutText)
-        if (!snapRes.ok) {
-          root._handleCliError(cmd, snapRes.error, exitCode, stderrText, "")
-          return
-        }
-        root._clearErrorFor(cmd)
-        root.pendingAction = null
-        root.lastPreviewContext = null
-        root._setNotice(
-          snapRes.data.created
-            ? ("Snapshot created: " + snapRes.data.snapshotId)
-            : "No changes since last snapshot"
-        )
-        root.refresh()
-        return
-      }
-
-      if (cmd === "diff") {
-        const diffRes = BakParsers.parseDiff(stdoutText)
-        if (!diffRes.ok) {
-          root._handleCliError(cmd, diffRes.error, exitCode, stderrText, "")
-          return
-        }
-        root._clearErrorFor(cmd)
-        root.diffResult = diffRes.data
-        return
-      }
-
-      if (cmd === "restore-preview" || cmd === "undo-preview") {
-        const expected = cmd === "restore-preview" ? "restore" : "undo"
-        const previewRes = BakParsers.parseRestore(stdoutText, expected)
-        if (!previewRes.ok) {
-          root.pendingAction = null
-          root._handleCliError(cmd, previewRes.error, exitCode, stderrText, "")
-          return
-        }
-        root._clearErrorFor(cmd)
-        const actionObj = Object.assign({}, previewRes.data, {
-          command: expected,
-          requestedPaths: meta && Array.isArray(meta.paths) ? meta.paths.slice() : []
-        })
-        root.pendingAction = actionObj
-        return
-      }
-
-      if (cmd === "restore-apply" || cmd === "undo-apply") {
-        const expectedApply = cmd === "restore-apply" ? "restore" : "undo"
-        const applyRes = BakParsers.parseRestore(stdoutText, expectedApply)
-        if (!applyRes.ok) {
-          root._handleCliError(cmd, applyRes.error, exitCode, stderrText, "Re-run preview before applying.")
-          return
-        }
-        root._clearErrorFor(cmd)
-        root.pendingAction = null
-        root.lastPreviewContext = null
-        const safety = applyRes.data.safetySnapshotId ? (" · safety: " + applyRes.data.safetySnapshotId) : ""
-        root._setNotice("Restored " + applyRes.data.restoredCount + " file(s)" + safety)
-        root.refresh()
-        return
-      }
-
-      if (cmd === "doctor") {
-        const docRes = BakParsers.parseDoctor(stdoutText)
-        if (!docRes.ok) {
-          root._handleCliError(cmd, docRes.error, exitCode, stderrText, "")
-          return
-        }
-        root._clearErrorFor(cmd)
-        root.doctorResult = docRes.data
-        return
-      }
-
-      if (cmd === "config-show") {
-        const cfgRes = BakParsers.parseConfig(stdoutText)
-        if (!cfgRes.ok) {
-          root._handleCliError(cmd, cfgRes.error, exitCode, stderrText, "")
-          return
-        }
-        root._clearErrorFor(cmd)
-        root.configData = Object.assign({ loaded: true }, cfgRes.data)
-        root.includeCredentials = cfgRes.data.includeCredentials
-        root.includeCredentialsEnabledAt = cfgRes.data.includeCredentialsEnabledAt
-        return
-      }
-
-      if (cmd === "config-set") {
-        const setRes = BakParsers.parseConfig(stdoutText)
-        if (!setRes.ok) {
-          root._recordConfigSaveFailure(meta)
-          root._handleCliError(cmd, setRes.error, exitCode, stderrText, "")
-          return
-        }
-        root._clearErrorFor(cmd)
-        const savedKey = setRes.data.key || (meta && meta.key ? String(meta.key) : "")
-        const savedVal = setRes.data.value !== "" ? String(setRes.data.value)
-          : (savedKey === "debounce_seconds" ? String(setRes.data.debounceSeconds)
-            : (savedKey === "volatile_debounce_seconds" ? String(setRes.data.volatileDebounceSeconds)
-              : (savedKey === "symlink_policy" ? String(setRes.data.symlinkPolicy) : "")))
-        root.configData = Object.assign({ loaded: true }, setRes.data)
-        root.lastConfigSave = {
-          seq: meta && Number(meta.requestSeq || 0) > 0 ? Number(meta.requestSeq) : root.configSaveSeq,
-          ok: true,
-          key: savedKey,
-          value: savedVal
-        }
-        root._setNotice("Updated " + (savedKey || "setting") + (savedVal ? (" = " + savedVal) : ""))
-        return
-      }
-
-      if (cmd === "config-creds") {
-        const credsRes = BakParsers.parseConfig(stdoutText)
-        if (!credsRes.ok) {
-          root._handleCliError(cmd, credsRes.error, exitCode, stderrText, "")
-          return
-        }
-        root._clearErrorFor(cmd)
-        root.configData = Object.assign({ loaded: true }, credsRes.data)
-        root.includeCredentials = credsRes.data.includeCredentials
-        root.includeCredentialsEnabledAt = credsRes.data.includeCredentialsEnabledAt
-        root._setNotice(
-          credsRes.data.includeCredentials
-            ? "Credential inclusion enabled for local snapshots"
-            : "Credential inclusion disabled (default)"
-        )
-        root.refresh()
-        return
-      }
-
-      if (cmd === "schedule-status" || cmd === "schedule-install" || cmd === "schedule-remove") {
-        const schRes = BakParsers.parseSchedule(stdoutText)
-        if (!schRes.ok) {
-          root._handleCliError(cmd, schRes.error, exitCode, stderrText, "")
-          return
-        }
-        root._clearErrorFor(cmd)
-        root.scheduleData = Object.assign({ loaded: true }, schRes.data)
-        root.schedulerInstalled = schRes.data.installed
-        if (schRes.data.enabled !== null) {
-          root.schedulerEnabled = schRes.data.enabled
-        } else if (!schRes.data.installed) {
-          root.schedulerEnabled = false
-        } else {
-          root.schedulerEnabled = null
-        }
-        root.schedulerBackend = schRes.data.backend
-        root.schedulerIntervalSeconds = schRes.data.intervalSeconds
-        if (cmd === "schedule-install") {
-          root._setNotice("Scheduled backup timer installed")
-          root.refresh()
-        } else if (cmd === "schedule-remove") {
-          root._setNotice("Scheduled backup timer removed")
-          root.refresh()
-        }
-        return
-      }
-
-      if (cmd === "hook-status") {
-        const hookRes = BakParsers.parseHookStatus(stdoutText)
-        if (!hookRes.ok) {
-          root._handleCliError(cmd, hookRes.error, exitCode, stderrText, "")
-          return
-        }
-        root._clearErrorFor(cmd)
-        root.hookData = Object.assign({ loaded: true }, hookRes.data)
-        return
-      }
-
-      if (exitCode !== 0) {
-        root._handleCliError(cmd, null, exitCode, stderrText, "")
+      if (!root._handleAbort(cmd, meta, exitCode, exitStatus, stdoutText, timedOut, procStarted, droppedExit)) {
+        root._dispatchCommand(cmd, meta, exitCode, stdoutText, stderrText)
       }
     } finally {
       root._inFinish = false
@@ -841,97 +839,15 @@ Item {
     }
   }
 
-  Process {
-    id: bakProc
-    running: false
-
-    stdout: StdioCollector {
-      waitForEnd: true
-      // Safe UTF-16 memory cap: every UTF-16 code unit encodes to >= 1 UTF-8 byte,
-      // so slicing at MAX_JSON_BYTES + 1 never truncates a valid <= MAX_JSON_BYTES
-      // response while ensuring BakParsers.parseEnvelope rejects oversized outputs.
-      onStreamFinished: root._stdoutText = String(text || "").slice(0, BakParsers.MAX_JSON_BYTES + 1)
-    }
-
-    stderr: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root._stderrText = String(text || "").slice(0, 1024)
-    }
-
-    onStarted: {
-      root._procStarted = true
-    }
-
-    onRunningChanged: {
-      if (!running && !root._exitHandled && root._activeCommand !== "") {
-        const gen = root._activeGeneration
-        Qt.callLater(function() {
-          if (root._destroyed || !root._alive || root._exitHandled || gen !== root._activeGeneration) return
-          if (root._activeCommand === "") return
-          watchdogTimer.stop()
-          root._exitHandled = true
-          const cmd = root._activeCommand
-          const meta = root._activeMeta
-          const started = root._procStarted
-          const timedOut = root._timedOut
-          root._activeCommand = ""
-          root._activeMeta = null
-          root._stdoutText = ""
-          root._stderrText = ""
-          root._timedOut = false
-          root._procStarted = false
-          try {
-            if (cmd === "config-set") root._recordConfigSaveFailure(meta)
-            if (timedOut) {
-              if (cmd === "status") {
-                root.loading = false
-                root.repoState = "error"
-              }
-              if (cmd === "list") root.listLoadingMore = false
-              root._setError("bak " + cmd + " timed out", "TIMEOUT", "", true, cmd)
-            } else if (!started) {
-              root._settleMissing(cmd)
-            } else {
-              root.bakMissing = false
-              if (cmd === "status") {
-                root.loading = false
-                root.repoState = "error"
-              }
-              if (cmd === "list") root.listLoadingMore = false
-              root._setError("bak " + cmd + " exited unexpectedly", "ABNORMAL_EXIT", "", true, cmd)
-            }
-          } finally {
-            root.activeOperation = ""
-            root.busy = false
-          }
-          Qt.callLater(root._drainQueue)
-        })
-      }
-    }
-
-    onExited: function(exitCode, exitStatus) {
-      root._exitHandled = true
-      const out = root._stdoutText
-      const err = root._stderrText
-      const timedOut = root._timedOut
-      root._stdoutText = ""
-      root._stderrText = ""
-      root._timedOut = false
-      root._finishCommand(exitCode, exitStatus, out, err, timedOut)
+  CliRunner {
+    id: cliRunner
+    maxStdoutBytes: BakParsers.MAX_JSON_BYTES + 1
+    defaultTimeoutMs: root.commandTimeoutMs
+    onFinished: function(exitCode, exitStatus, stdoutText, stderrText, timedOut, procStarted, droppedExit) {
+      root._finishCommand(exitCode, exitStatus, stdoutText, stderrText, timedOut, procStarted, droppedExit)
       if (!root._destroyed && root._alive) {
         Qt.callLater(root._drainQueue)
       }
-    }
-  }
-
-  Timer {
-    id: watchdogTimer
-    interval: Math.max(2000, root.commandTimeoutMs)
-    repeat: false
-    onTriggered: {
-      if (!bakProc.running) return
-      root._timedOut = true
-      bakProc.running = false
     }
   }
 
@@ -963,8 +879,7 @@ Item {
     root._alive = false
     root._queue = []
     pollTimer.stop()
-    watchdogTimer.stop()
     noticeTimer.stop()
-    if (bakProc.running) bakProc.running = false
+    cliRunner.stop()
   }
 }
